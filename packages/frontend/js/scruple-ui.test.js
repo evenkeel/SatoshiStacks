@@ -1,0 +1,157 @@
+'use strict';
+// The Scruple account screens: amounts in grains, an on-chain deposit address,
+// and an address-and-amount withdrawal form. No bitcoin wording or symbols.
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const amounts = require('./amounts');
+const {cashoutHTML, depositHTML, incomingHTML} = require('./wallet-ui');
+
+const address = 'xsl1p' + 'q'.repeat(58);
+const scruple = {network:'mainnet', depositAddress:address, depositConfirmations:2, minDepositGrains:5000, incoming:[],
+  withdrawalFeeGrains:1000, minWithdrawalGrains:10000, maxWithdrawalGrains:10000000, withdrawalConfirmations:2};
+const words = html => html.replace(/<[^>]*>/g, ' '); // what the player reads, without markup
+const ready = {rail:'scruple', currency:'grains', realMoney:true, lightningStatus:'ready', depositsEnabled:true, withdrawalsEnabled:true,
+  userId:'ab'.repeat(32), availableSats:150000, tableStackSats:0, payments:[], transfers:[], scruple};
+
+test('grains are shown as "gr" and as whole coins, never with a bitcoin sign', () => {
+  assert.equal(amounts.format(150000, 'grains'), '150,000\u00a0gr');
+  assert.equal(amounts.format(0, 'grains'), '0\u00a0gr');
+  assert.equal(amounts.format(9800, 'sats'), '₿ 9,800');
+  assert.equal(amounts.coins(150000), '0.0015\u00a0XSL');
+  assert.equal(amounts.coins(100000000), '1\u00a0XSL');
+  assert.equal(amounts.coins(1234500000000), '12,345\u00a0XSL');
+  assert.equal(amounts.coins(1), '0.00000001\u00a0XSL');
+  assert.equal(amounts.coins(-5), '0\u00a0XSL');
+  assert.equal(amounts.name('grains'), 'Scruple');
+  assert.equal(amounts.name('sats'), 'bitcoin');
+});
+
+test('the Scruple account view offers deposit, buy-in and an address withdrawal', () => {
+  const html = cashoutHTML(ready);
+  assert.match(html, /150,000\sgr/);
+  assert.match(html, /0\.0015\sXSL/);
+  assert.match(html, /data-action="account-deposit"[^>]*>Deposit Scruple/);
+  assert.match(html, /data-action="account-buyin"/);
+  assert.match(html, /id="scrupleAddress"[^>]*placeholder="xsl1…"/);
+  assert.match(html, /id="withdrawalAmount"[^>]*wallet-grains-input[^>]*min="10000"[^>]*max="150000"/);
+  assert.match(html, /network fee of 1,000\sgr/);
+  assert.match(html, /data-action="confirm-scruple-cashout"/);
+  assert.doesNotMatch(words(html), /₿|bitcoin|Lightning|invoice|sats/i);
+  assert.doesNotMatch(html, /confirm-cashout"|confirm-pasted-cashout/, 'Lightning withdrawal buttons never appear');
+});
+
+test('withdrawals are capped by the per-payment limit and hidden below the minimum', () => {
+  assert.match(cashoutHTML({...ready, availableSats:50000000}), /max="10000000"/);
+  const small = cashoutHTML({...ready, availableSats:9000});
+  assert.doesNotMatch(small, /confirm-scruple-cashout/);
+  assert.match(small, /smallest withdrawal is 10,000\sgr/);
+  const empty = cashoutHTML({...ready, availableSats:0});
+  assert.doesNotMatch(empty, /confirm-scruple-cashout|account-buyin/);
+  assert.match(empty, /No funds are available to withdraw/);
+});
+
+test('a paused cashier offers no deposit or withdrawal', () => {
+  const html = cashoutHTML({...ready, depositsEnabled:false, withdrawalsEnabled:false});
+  assert.match(html, /data-action="account-deposit" disabled/);
+  assert.match(html, /New deposits are paused/);
+  assert.doesNotMatch(html, /confirm-scruple-cashout/);
+  assert.match(html, /Withdrawals are temporarily unavailable/);
+});
+
+test('a seated player is told to return the stack first', () => {
+  const html = cashoutHTML({...ready, seated:true, canReturnStack:true, tableStackSats:100000, availableSats:50000});
+  assert.match(html, /At this table: 100,000\sgr/);
+  assert.match(html, /data-action="return-table-stack"/);
+  assert.doesNotMatch(html, /data-action="account-buyin"/);
+});
+
+test('withdrawals in progress show their amount, state and transaction id', () => {
+  const txid = 'c'.repeat(64);
+  const html = cashoutHTML({...ready, availableSats:0, pendingWithdrawalSats:149000,
+    payments:[{amount_sats:149000, status:'in_flight', txid, address, netGrains:148000, feeGrains:1000}]});
+  assert.match(html, /149,000\sgr is on its way out/);
+  assert.match(html, new RegExp(`title="${txid}"`));
+  assert.doesNotMatch(html, /confirm-scruple-cashout/, 'nothing left to withdraw');
+});
+
+test('server text is escaped in the Scruple views', () => {
+  const evil = '<img src=x onerror=alert(1)>';
+  assert.doesNotMatch(cashoutHTML({...ready, error:evil}), /<img/);
+  assert.doesNotMatch(depositHTML({...scruple, depositAddress:evil, network:evil}), /<img/);
+  assert.doesNotMatch(cashoutHTML({...ready, payments:[{amount_sats:1, status:evil, txid:evil}]}), /<img/);
+});
+
+test('the deposit screen shows the personal address, the wait and the network warning', () => {
+  const html = depositHTML(scruple, 20000);
+  assert.ok(html.includes(address));
+  assert.match(html, /You need 20,000\sgr more for that buy-in/);
+  assert.match(html, /credited after 2 confirmations, about 10 minutes/);
+  assert.match(html, /Smallest deposit: 5,000\sgr/);
+  assert.match(html, /Send only Scruple on the mainnet network/);
+  assert.match(html, /data-action="copy-scruple-address"/);
+  assert.doesNotMatch(words(html), /₿|bitcoin|Lightning|invoice/i);
+});
+
+test('deposits still confirming are listed with their progress', () => {
+  const html = incomingHTML({...scruple, incoming:[{amountGrains:250000, confirmations:1, required:2}]});
+  assert.match(html, /Deposits on their way/);
+  assert.match(html, /250,000\sgr/);
+  assert.match(html, /1 of 2 confirmations/);
+  assert.equal(incomingHTML(scruple), '');
+});
+
+test('fast deposits are explained, and a payment about to be credited says so', () => {
+  const html = depositHTML({...scruple, instantDepositMaxGrains: 200000}, 0);
+  assert.match(html, /Deposits up to 200,000\sgr are credited within seconds/);
+  assert.match(html, /Larger ones are credited after 2 confirmations/);
+  assert.doesNotMatch(depositHTML(scruple, 0), /within seconds/);
+  const waiting = incomingHTML({...scruple, incoming:[{amountGrains:50000, confirmations:0, required:2, instant:true}, {amountGrains:900000, confirmations:0, required:2, instant:false}]});
+  assert.match(waiting, /arriving, a few seconds/);
+  assert.match(waiting, /0 of 2 confirmations/);
+});
+
+test('when every deposit is instant the screen says so, and when it can be withdrawn', () => {
+  const html = depositHTML({...scruple, instantDepositMaxGrains: 10000000, instantDepositsAll: true}, 0);
+  assert.match(html, /credited within seconds of being sent, and you can play right away/);
+  assert.match(html, /Withdrawing it becomes possible once it has 2 confirmations, about 10 minutes/);
+  assert.doesNotMatch(html, /Larger ones/);
+});
+
+test('the Scruple account view crosses out the old name', () => {
+  const html = cashoutHTML(ready);
+  assert.match(html, /<s class="brand-old">Satoshi<\/s><span class="brand-new">Scruple<\/span>Stacks holds this Scruple for you/);
+});
+
+test('the Lightning account view is unchanged when the rail is not Scruple', () => {
+  const html = cashoutHTML({withdrawalsEnabled:true, availableSats:500});
+  assert.match(html, /₿\s500/);
+  assert.doesNotMatch(html, /Scruple|scrupleAddress/);
+});
+
+test('hand summaries use the table currency when one is given', () => {
+  const source = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+  const code = source.slice(source.indexOf('function summarizeHandResult('), source.indexOf('function addChatMessage('));
+  const context = vm.createContext({});
+  vm.runInContext(code, context);
+  const grains = n => amounts.format(n, 'grains');
+  assert.equal(context.summarizeHandResult('Seat 3: June (button) collected (1500)', grains), 'June won 1,500\u00a0gr — everyone else folded.');
+  assert.equal(context.summarizeHandResult('Seat 3: June (button) collected (1500)'), 'June won ₿ 1,500 chips — everyone else folded.');
+});
+
+test('the tab title strikes out exactly "Satoshi" on Apple fonts and on everyone else\'s', () => {
+  const source = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+  const code = source.slice(source.indexOf('function struckOldName('), source.indexOf('const APPLE_FONT'));
+  const context = vm.createContext({});
+  vm.runInContext(code, context);
+  const plain = text => text.replace(/[\u0335\u0336\u00a0]/g, '');
+  const standard = context.struckOldName(false), apple = context.struckOldName(true);
+  assert.equal(plain(standard), 'Satoshi');
+  assert.equal(plain(apple), 'Satoshi');
+  // Standard: a long stroke after every letter.
+  assert.equal(standard, 'S\u0336a\u0336t\u0336o\u0336s\u0336h\u0336i\u0336');
+  // Apple: short strokes shifted one place left, so none trails past the "i".
+  assert.equal(apple, '\u00a0\u0335S\u0335a\u0335t\u0335o\u0335s\u0335h\u0335i');
+  assert.ok(!apple.endsWith('\u0335'));
+});

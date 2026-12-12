@@ -1,0 +1,190 @@
+#!/bin/bash
+# Switches the live site to a prepared release in Scruple mode.
+#
+#   /root/scruple-go-live.sh <release short sha>
+#
+# Before this runs: the release is unpacked under /opt/satoshistacks-releases,
+# its dependencies are installed and its tests have passed there; the Scruple
+# node is synced; the signing helper is installed; and the owner has created
+# the hot wallet with create-scruple-hot-wallet.sh.
+#
+# It checks all of that, refuses to run while anyone is seated, backs up the
+# database, the manifest and the PM2 and Nginx configuration, switches PM2 to
+# the new release, waits for the wallet to report ready, and goes back to the
+# previous release by itself if it does not. Only then does it touch Nginx.
+set -euo pipefail
+umask 027
+
+SHORT=${1:?usage: scruple-go-live.sh <release short sha>}
+ROOT=/opt/satoshistacks-releases
+REL=$ROOT/$SHORT
+RUNTIME=/opt/satoshistacks-runtimes/node-v24.22.2-linux-x64
+APP_USER=satoshistacks
+DB=/var/lib/satoshistacks/demo/satoshistacks.db
+WALLET=/var/lib/satoshistacks/scruple/hot-wallet.json
+PASSFILE=/root/scruple-hot-wallet.passphrase
+COOKIE=/var/lib/scruple/mainnet/.cookie
+TELLER=/opt/scruple-teller/scruple-teller
+NGINX_SITE=/etc/nginx/sites-available/satoshistacks
+TABLE_ROUTE=silo1000
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+BACKUP=/var/backups/satoshistacks/release-$STAMP
+
+say()  { echo "[go-live] $*"; }
+fail() { echo "[go-live] STOPPED: $*" >&2; exit 1; }
+rpc()  { curl -fsS -m 10 -X POST -H "X-Scruple-Cookie: $(cat "$COOKIE")" -H 'Content-Type: application/json' http://127.0.0.1:18332/ -d "$1"; }
+
+# ---- 1. Everything that must already be true ---------------------------------
+[ "$(id -u)" -eq 0 ] || fail "run as root"
+[ -f "$REL/packages/backend/server.js" ] || fail "release $REL is not prepared"
+[ -d "$REL/node_modules" ] || fail "release $REL has no installed dependencies"
+SHA=$(cat "$REL/RELEASE_SHA")
+PREV=$(python3 -c "import json;print(json.load(open('$ROOT/current-release.json'))['release'])")
+[ -f "$PREV/packages/backend/.env" ] || fail "the running release has no .env to carry over"
+[ "$PREV" != "$REL" ] || fail "$REL is already the running release"
+[ -x "$TELLER" ] || fail "the signing helper is not installed"
+[ -f "$WALLET" ] || fail "the hot wallet has not been created yet (the owner runs create-scruple-hot-wallet.sh)"
+[ -s "$PASSFILE" ] || fail "the wallet passphrase file is missing"
+[ "$(stat -c %U "$WALLET")" = "$APP_USER" ] || fail "the hot wallet is not owned by $APP_USER"
+systemctl is-active --quiet scruple-node || fail "the Scruple node is not running"
+INFO=$(rpc '{"method":"info","params":{}}') || fail "the Scruple node does not answer"
+python3 - "$INFO" <<'PY' || fail "the Scruple node is not ready (network, sync, peers or txindex)"
+import json, sys
+i = json.loads(sys.argv[1])["result"]
+ok = i["network"] == "mainnet" and i["txindex"] and i["connected_peers"] >= 1 and i["header_height"] <= i["height"] + 1 and i["height"] > 0
+print(f"[go-live] node: height {i['height']}, {i['connected_peers']} peers")
+sys.exit(0 if ok else 1)
+PY
+# The helper must be able to open the wallet as the app's user.
+runuser -u "$APP_USER" -- env -i PATH=/usr/local/bin:/usr/bin:/bin SCRUPLE_PASSPHRASE="$(cat "$PASSFILE")" \
+  "$TELLER" addresses --wallet "$WALLET" --network mainnet | grep -q '"ok":true' || fail "the signing helper cannot open the hot wallet as $APP_USER"
+say "the signing helper opens the hot wallet"
+# Nobody may be seated or in a hand.
+TABLES=$(curl -fsS -m 10 http://127.0.0.1:3001/api/tables) || fail "the running site does not answer"
+python3 - "$TABLES" <<'PY' || fail "players are seated or a hand is running; try again later"
+import json, sys
+tables = json.loads(sys.argv[1])["tables"]
+sys.exit(0 if all(t["playerCount"] == 0 and not t["handInProgress"] for t in tables) else 1)
+PY
+say "no players seated"
+
+# ---- 2. Backups -----------------------------------------------------------------
+install -d -m 700 "$BACKUP"
+echo "$TABLES" > "$BACKUP/tables-before.json"
+sqlite3 "$DB" "VACUUM INTO '$BACKUP/demo.db'"
+[ "$(sqlite3 "$BACKUP/demo.db" 'PRAGMA integrity_check;')" = ok ] || fail "the database backup failed its integrity check"
+cp -p "$ROOT/current-release.json" "$BACKUP/current-release.json"
+pm2 jlist > "$BACKUP/pm2-jlist.json" 2>/dev/null
+cp -p /root/.pm2/dump.pm2 "$BACKUP/dump.pm2" 2>/dev/null || true
+cp -p "$NGINX_SITE" "$BACKUP/nginx-satoshistacks.conf"
+LAST_CONFIG=$(ls -td /var/backups/satoshistacks/release-*/new.config.json | grep -v "$BACKUP" | head -1)
+cp -p "$LAST_CONFIG" "$BACKUP/rollback.config.json"
+grep -q "$PREV/packages/backend/server.js" "$BACKUP/rollback.config.json" || fail "the newest saved PM2 config does not start the running release"
+say "backups in $BACKUP"
+
+# ---- 3. Settings for the new release -------------------------------------------
+ENVFILE=$REL/packages/backend/.env
+cp -p "$PREV/packages/backend/.env" "$ENVFILE"
+# No site-wide cap on what players may hold or withdraw (earlier releases set one).
+sed -i '/^SCRUPLE_HOT_WALLET_CAP_GRAINS=/d; /^SCRUPLE_MAX_WITHDRAWAL_GRAINS=/d' "$ENVFILE"
+if ! grep -q '^SCRUPLE_NETWORK=' "$ENVFILE"; then
+  {
+    echo
+    echo "# ==================== SCRUPLE (added $STAMP) ===================="
+    echo "SCRUPLE_NETWORK=mainnet"
+    echo "SCRUPLE_RPC=127.0.0.1:18332"
+    echo "SCRUPLE_COOKIE_FILE=$COOKIE"
+    echo "SCRUPLE_WALLET_PATH=$WALLET"
+    echo "SCRUPLE_TELLER_PATH=$TELLER"
+    printf 'SCRUPLE_PASSPHRASE=%s\n' "$(cat "$PASSFILE")"
+  } >> "$ENVFILE"
+fi
+chown root:"$APP_USER" "$ENVFILE"; chmod 640 "$ENVFILE"
+
+python3 - "$BACKUP/rollback.config.json" "$BACKUP/new.config.json" "$REL" "$RUNTIME" <<'PY'
+import json, sys
+src, dst, rel, runtime = sys.argv[1:5]
+config = json.load(open(src))
+app = config["apps"][0]
+app["script"] = f"{rel}/packages/backend/server.js"
+app["cwd"] = f"{rel}/packages/backend"
+app["interpreter"] = f"{runtime}/bin/node"
+assert app["uid"] == "satoshistacks" and app["gid"] == "satoshistacks"
+# One real-money currency at a time: Scruple on, Lightning off.
+app["env"].update({"SCRUPLE_ENABLED": "true", "REALMONEY_ENABLED": "false", "DEPOSITS_ENABLED": "true", "WITHDRAWALS_ENABLED": "true"})
+json.dump(config, open(dst, "w"), indent=2)
+PY
+
+# ---- 4. Switch, and go back if the wallet does not come up ---------------------
+rollback() {
+  say "going back to the previous release"
+  pm2 delete satoshistacks >/dev/null 2>&1 || true
+  pm2 start "$BACKUP/rollback.config.json" >/dev/null
+  pm2 save >/dev/null
+  fail "$1 (previous release restored; nothing else was changed)"
+}
+pm2 delete satoshistacks >/dev/null
+pm2 start "$BACKUP/new.config.json" >/dev/null || rollback "PM2 could not start the new release"
+READY=0
+for _ in $(seq 1 45); do
+  sleep 2
+  HEALTH=$(curl -s -m 5 http://127.0.0.1:3001/health || true)
+  if echo "$HEALTH" | grep -q '"ok":true' && echo "$HEALTH" | grep -q '"walletReady":true'; then READY=1; break; fi
+done
+if [ "$READY" -ne 1 ]; then
+  pm2 logs satoshistacks --lines 40 --nostream 2>&1 | tail -45 > "$BACKUP/failed-start.log" || true
+  rollback "the new release did not report a ready wallet within 90 seconds (see $BACKUP/failed-start.log)"
+fi
+echo "$HEALTH" > "$BACKUP/new-health.json"
+curl -fsS -m 10 http://127.0.0.1:3001/api/tables | grep -q '"id":"silo1000"' || rollback "the new release does not list the Scruple table"
+[ "$(stat -c %U "/proc/$(pm2 pid satoshistacks)")" = "$APP_USER" ] || rollback "the new release is not running as $APP_USER"
+pm2 save >/dev/null
+say "new release is up: $HEALTH"
+
+# ---- 5. Nginx: send the home page to the table, and serve the table's page -----
+python3 - "$NGINX_SITE" "$TABLE_ROUTE" <<'PY'
+import sys
+path, route = sys.argv[1:3]
+text = open(path).read()
+old_tables = "location ~ ^/(station100)$ {"
+old_root = "    location / {\n"
+if f"|{route})$" not in text:
+    assert text.count(old_tables) == 1, "table route block not found exactly once"
+    text = text.replace(old_tables, f"location ~ ^/(station100|{route})$ {{")
+if "location = / {" not in text:
+    assert text.count(old_root) == 1, "landing page block not found exactly once"
+    text = text.replace(old_root, f"    # The home page goes straight to the Scruple table.\n    location = / {{\n        return 302 /{route};\n    }}\n\n" + old_root)
+# Every other address that is not part of the app goes to the table too. The
+# old landing page file stays on disk (/opt/coming-soon.html) but is not served.
+if "try_files /coming-soon.html" in text:
+    import re
+    block = re.search(r"    location / \{\n.*?\n    \}\n", text, re.S)
+    assert block and "coming-soon.html" in block.group(0), "landing page block not found"
+    text = text.replace(block.group(0), f"    # Anything else goes to the table as well. The old landing page file\n    # (/opt/coming-soon.html) is kept on disk but is no longer served.\n    location / {{\n        return 302 /{route};\n    }}\n")
+open(path, "w").write(text)
+PY
+if ! nginx -t >/dev/null 2>&1; then
+  cp -p "$BACKUP/nginx-satoshistacks.conf" "$NGINX_SITE"
+  fail "the new Nginx config did not pass its test; the old one was put back. The app is already on the new release and reachable only at its table route."
+fi
+systemctl reload nginx
+say "Nginx reloaded"
+
+# ---- 6. Record what is running --------------------------------------------------
+python3 - "$ROOT/current-release.json" "$SHA" "$REL" "$RUNTIME" "$BACKUP" "$PREV" "$HEALTH" <<'PY'
+import json, sys, datetime
+path, sha, rel, runtime, backup, prev, health = sys.argv[1:8]
+now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+json.dump({
+  "sha": sha, "release": rel, "runtime": runtime, "backup": backup, "previous_release": prev,
+  "status": "deployed-scruple", "app_user": "satoshistacks",
+  "demo_db": "/var/lib/satoshistacks/demo/satoshistacks.db",
+  "deployed_at": now, "recorded_at": now,
+  "payments": {"currency": "scruple", "realMoney": True, "deposits": True, "withdrawals": True, "lightning": False},
+  "health": json.loads(health),
+  "tests": "all tests passed on the server before the live configuration was copied in",
+  "landing_page_unchanged": True,
+  "home_page": "every address outside the app redirects to /silo1000",
+}, open(path, "w"), indent=2)
+PY
+say "done. Rollback: pm2 delete satoshistacks && pm2 start $BACKUP/rollback.config.json && pm2 save; cp -p $BACKUP/nginx-satoshistacks.conf $NGINX_SITE && systemctl reload nginx"

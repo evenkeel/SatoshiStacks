@@ -28,6 +28,144 @@ db.pragma('journal_mode = WAL');
 // concurrent opens by parallel test processes.
 db.pragma('busy_timeout = 5000');
 
+// ==================== WHICH MONEY LEDGER ====================
+// The site keeps one real-money ledger per process. Lightning (sats) uses the
+// original tables. Scruple (grains) uses an identical set with the xsl_ prefix,
+// so the two currencies can never be added together, and switching between
+// them never rewrites the other's history. In the xsl_ tables every *_sats
+// column holds GRAINS; the column names are kept so one set of ledger
+// functions serves both.
+const MONEY_PREFIX = process.env.SCRUPLE_ENABLED === 'true' ? 'xsl_' : '';
+const MONEY_UNIT = MONEY_PREFIX ? 'grains' : 'sats';
+const LEDGER = `${MONEY_PREFIX}ledger_entries`;
+const TRANSFERS = `${MONEY_PREFIX}account_transfers`;
+const CREDITS = `${MONEY_PREFIX}wallet_credits`;
+const INTENTS = `${MONEY_PREFIX}deposit_invoice_intents`;
+const FEE_BUDGETS = `${MONEY_PREFIX}withdrawal_fee_budgets`;
+const EVENTS = `${MONEY_PREFIX}payment_events`;
+
+// Both ledgers always exist, whichever one is active.
+function createMoneySchema(p) {
+  // Append-only. Every unit crossing the boundary is one row.
+  // UNIQUE(payment_hash,direction) makes double-credit / double-withdraw
+  // physically impossible at the storage layer (not just in code).
+  // Deposit status:    pending -> settled | expired | canceled | settled_unseated | amount_mismatch
+  // Withdrawal status: reserved -> in_flight -> succeeded | failed -> refunded
+  //   (a refund is ONLY legal from `failed`; in_flight/unknown never auto-transitions)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ${p}ledger_entries (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id      TEXT    NOT NULL,
+      table_id     TEXT    NOT NULL,
+      direction    TEXT    NOT NULL CHECK (direction IN ('deposit','withdrawal')),
+      amount_sats  INTEGER NOT NULL CHECK (amount_sats > 0),
+      payment_hash TEXT    NOT NULL,
+      bolt11       TEXT,
+      status       TEXT    NOT NULL,
+      fee_sats     INTEGER DEFAULT 0,
+      seat_index   INTEGER,
+      created_at   INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+      updated_at   INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+      settled_at   INTEGER,
+      UNIQUE (payment_hash, direction)
+    );
+    CREATE INDEX IF NOT EXISTS idx_${p}ledger_user   ON ${p}ledger_entries(user_id);
+    CREATE INDEX IF NOT EXISTS idx_${p}ledger_status ON ${p}ledger_entries(status);
+    CREATE INDEX IF NOT EXISTS idx_${p}ledger_hash   ON ${p}ledger_entries(payment_hash);
+    CREATE TABLE IF NOT EXISTS ${p}account_transfers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL, table_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      amount_sats INTEGER NOT NULL CHECK(amount_sats > 0),
+      created_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_${p}account_transfers_user ON ${p}account_transfers(user_id);
+    CREATE TABLE IF NOT EXISTS ${p}wallet_credits (
+      user_id TEXT NOT NULL, table_id TEXT NOT NULL,
+      amount_sats INTEGER NOT NULL DEFAULT 0 CHECK(amount_sats >= 0),
+      PRIMARY KEY(user_id, table_id)
+    );
+    CREATE TABLE IF NOT EXISTS ${p}deposit_invoice_intents (
+      ledger_id INTEGER PRIMARY KEY REFERENCES ${p}ledger_entries(id) ON DELETE CASCADE,
+      secret TEXT NOT NULL, expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ${p}withdrawal_fee_budgets (
+      ledger_id INTEGER PRIMARY KEY REFERENCES ${p}ledger_entries(id) ON DELETE CASCADE,
+      max_fee_sats INTEGER NOT NULL CHECK(max_fee_sats >= 0)
+    );
+    CREATE TABLE IF NOT EXISTS ${p}payment_events (
+      ledger_id INTEGER NOT NULL REFERENCES ${p}ledger_entries(id) ON DELETE CASCADE,
+      event TEXT NOT NULL, created_at_ms INTEGER NOT NULL, elapsed_ms INTEGER,
+      PRIMARY KEY(ledger_id,event)
+    );
+  `);
+}
+
+// Scruple-only records beside the grains ledger.
+function createScrupleSchema() {
+  db.exec(`
+    -- One permanent deposit address per player, derived from the hot wallet.
+    CREATE TABLE IF NOT EXISTS xsl_deposit_addresses (
+      user_id    TEXT PRIMARY KEY,
+      hd_index   INTEGER,
+      addr_hash  TEXT NOT NULL UNIQUE,
+      address    TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+    );
+    -- The signed transaction behind each withdrawal, stored BEFORE it is broadcast.
+    CREATE TABLE IF NOT EXISTS xsl_withdrawal_txs (
+      ledger_id          INTEGER PRIMARY KEY REFERENCES xsl_ledger_entries(id) ON DELETE CASCADE,
+      address            TEXT NOT NULL,
+      addr_hash          TEXT NOT NULL,
+      net_grains         INTEGER NOT NULL CHECK(net_grains > 0),
+      fee_charge_grains  INTEGER NOT NULL CHECK(fee_charge_grains >= 0),
+      txid               TEXT UNIQUE,
+      tx_hex             TEXT,
+      network_fee_grains INTEGER,
+      inputs_json        TEXT,
+      prepared_at        INTEGER,
+      first_broadcast_at INTEGER,
+      last_broadcast_at  INTEGER,
+      confirmed_height   INTEGER,
+      last_error         TEXT
+    );
+    -- Deposits credited while still unconfirmed. A row stays until its coin is
+    -- buried; the rows together are the site's unconfirmed exposure. tx_hex is
+    -- kept so the payment can be handed back to the network if a node drops it.
+    CREATE TABLE IF NOT EXISTS xsl_instant_credits (
+      coin_key      TEXT PRIMARY KEY,
+      txid          TEXT NOT NULL,
+      user_id       TEXT NOT NULL,
+      amount        INTEGER NOT NULL CHECK(amount > 0),
+      tx_hex        TEXT,
+      credited_at   INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+      missing_since INTEGER,
+      inputs_json   TEXT,
+      reclaimed     INTEGER NOT NULL DEFAULT 0
+    );
+    -- The house's share of each raked pot, written in the same transaction as
+    -- the hand and the table snapshot that already reflects it.
+    CREATE TABLE IF NOT EXISTS xsl_rake (
+      hand_id    TEXT PRIMARY KEY,
+      table_id   TEXT NOT NULL,
+      amount     INTEGER NOT NULL CHECK(amount > 0),
+      pot_total  INTEGER NOT NULL,
+      created_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+    );
+    -- Small facts that must survive a restart (a tripped circuit breaker).
+    CREATE TABLE IF NOT EXISTS xsl_state (
+      key        TEXT PRIMARY KEY,
+      value      TEXT NOT NULL,
+      updated_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+    );
+  `);
+  // Added after the table first shipped: the coins an early-credited payment
+  // spends, so a replacement of it (a fee bump) is recognised as the same deposit.
+  try { db.exec('ALTER TABLE xsl_instant_credits ADD COLUMN inputs_json TEXT'); } catch (_) { /* already there */ }
+  // How much of an early credit has been taken back because its payment can never arrive.
+  try { db.exec('ALTER TABLE xsl_instant_credits ADD COLUMN reclaimed INTEGER NOT NULL DEFAULT 0'); } catch (_) { /* already there */ }
+}
+
 // In-memory badge cache to avoid DB queries on every game state broadcast
 const badgeCache = new Map(); // userId -> { badges: [...], cachedAt: timestamp }
 const BADGE_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
@@ -234,49 +372,11 @@ function initDatabase() {
     if (!e.message.includes('duplicate column')) throw e;
   }
 
-  // Lightning real-money ledger (append-only). Every sat crossing the boundary
-  // is one row. UNIQUE(payment_hash,direction) makes double-credit / double-
-  // withdraw physically impossible at the storage layer (not just in code).
-  // Deposit status:    pending -> settled | expired | canceled | settled_unseated | amount_mismatch
-  // Withdrawal status: reserved -> in_flight -> succeeded | failed -> refunded
-  //   (a refund is ONLY legal from `failed`; in_flight/unknown never auto-transitions)
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS ledger_entries (
-      id           INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id      TEXT    NOT NULL,
-      table_id     TEXT    NOT NULL,
-      direction    TEXT    NOT NULL CHECK (direction IN ('deposit','withdrawal')),
-      amount_sats  INTEGER NOT NULL CHECK (amount_sats > 0),
-      payment_hash TEXT    NOT NULL,
-      bolt11       TEXT,
-      status       TEXT    NOT NULL,
-      fee_sats     INTEGER DEFAULT 0,
-      seat_index   INTEGER,
-      created_at   INTEGER NOT NULL DEFAULT (strftime('%s','now')),
-      updated_at   INTEGER NOT NULL DEFAULT (strftime('%s','now')),
-      settled_at   INTEGER,
-      UNIQUE (payment_hash, direction)
-    );
-    CREATE INDEX IF NOT EXISTS idx_ledger_user   ON ledger_entries(user_id);
-    CREATE INDEX IF NOT EXISTS idx_ledger_status ON ledger_entries(status);
-    CREATE INDEX IF NOT EXISTS idx_ledger_hash   ON ledger_entries(payment_hash);
-  `);
-
-  db.exec(`CREATE TABLE IF NOT EXISTS account_transfers (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id TEXT NOT NULL, table_id TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    amount_sats INTEGER NOT NULL CHECK(amount_sats > 0),
-    created_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
-  ); CREATE INDEX IF NOT EXISTS idx_account_transfers_user ON account_transfers(user_id);`);
+  // Real-money ledgers: sats (Lightning) and grains (Scruple), kept apart.
+  createMoneySchema('');
+  createMoneySchema('xsl_');
+  createScrupleSchema();
   console.log('[Database] Schema initialized successfully');
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS wallet_credits (
-      user_id TEXT NOT NULL, table_id TEXT NOT NULL,
-      amount_sats INTEGER NOT NULL DEFAULT 0 CHECK(amount_sats >= 0),
-      PRIMARY KEY(user_id, table_id)
-    );
-  `);
 }
 
 /**
@@ -838,6 +938,13 @@ const settleHandTx = db.transaction((handData, playerUpdates, tableSnapshot) => 
 
   db.prepare('UPDATE hands SET events = ? WHERE hand_id = ?').run(JSON.stringify(handData.events || []), handData.hand_id);
 
+  // The house's share of a real-Scruple pot. It left the players' stacks in the
+  // snapshot saved below, so it is recorded here or not at all.
+  if (MONEY_PREFIX && handData.real_money && handData.rake > 0) {
+    db.prepare('INSERT INTO xsl_rake(hand_id,table_id,amount,pot_total,created_at) VALUES(?,?,?,?,?)')
+      .run(handData.hand_id, handData.table_id, handData.rake, handData.pot_total, handData.completed_at);
+  }
+
   // 2. Insert hand_players records
   const insertPlayer = db.prepare(`
     INSERT INTO hand_players (
@@ -912,48 +1019,22 @@ function settleHand(handData, playerUpdates, tableSnapshot) {
   }
 }
 
-/**
- * Update hand record with Nostr event ID after publishing.
- */
-function updateHandNostrEventId(handId, eventId) {
-  try {
-    db.prepare('UPDATE hands SET nostr_event_id = ? WHERE hand_id = ?').run(eventId, handId);
-  } catch (error) {
-    console.error('[Database] Error updating nostr_event_id:', error);
-  }
-}
-
 // Initialize on module load
 initDatabase();
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS deposit_invoice_intents (
-    ledger_id INTEGER PRIMARY KEY REFERENCES ledger_entries(id) ON DELETE CASCADE,
-    secret TEXT NOT NULL, expires_at INTEGER NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS withdrawal_fee_budgets (
-    ledger_id INTEGER PRIMARY KEY REFERENCES ledger_entries(id) ON DELETE CASCADE,
-    max_fee_sats INTEGER NOT NULL CHECK(max_fee_sats >= 0)
-  );
-  CREATE TABLE IF NOT EXISTS payment_events (
-    ledger_id INTEGER NOT NULL REFERENCES ledger_entries(id) ON DELETE CASCADE,
-    event TEXT NOT NULL, created_at_ms INTEGER NOT NULL, elapsed_ms INTEGER,
-    PRIMARY KEY(ledger_id,event)
-  );
-`);
 function recordPaymentEvent(id,event,elapsedMs=null) {
-  db.prepare('INSERT OR IGNORE INTO payment_events VALUES(?,?,?,?)').run(id,event,Date.now(),elapsedMs);
+  db.prepare(`INSERT OR IGNORE INTO ${EVENTS} VALUES(?,?,?,?)`).run(id,event,Date.now(),elapsedMs);
 }
 function paymentMetrics() {
-  const events = db.prepare('SELECT event,COUNT(*) AS payments,AVG(elapsed_ms) AS averageMs,MAX(elapsed_ms) AS maxMs FROM payment_events GROUP BY event').all();
+  const events = db.prepare(`SELECT event,COUNT(*) AS payments,AVG(elapsed_ms) AS averageMs,MAX(elapsed_ms) AS maxMs FROM ${EVENTS} GROUP BY event`).all();
   for (const row of events) {
-    const values = db.prepare('SELECT elapsed_ms FROM payment_events WHERE event=? AND elapsed_ms IS NOT NULL ORDER BY created_at_ms DESC LIMIT 1000').all(row.event).map(item=>item.elapsed_ms).sort((a,b)=>a-b);
+    const values = db.prepare(`SELECT elapsed_ms FROM ${EVENTS} WHERE event=? AND elapsed_ms IS NOT NULL ORDER BY created_at_ms DESC LIMIT 1000`).all(row.event).map(item=>item.elapsed_ms).sort((a,b)=>a-b);
     row.latencySamples = values.length;
     row.p95Ms = values.length ? values[Math.ceil(values.length*.95)-1] : null;
   }
-  const unresolved = db.prepare(`SELECT COUNT(*) AS payments,MIN(created_at) AS oldestCreatedAt FROM ledger_entries
+  const unresolved = db.prepare(`SELECT COUNT(*) AS payments,MIN(created_at) AS oldestCreatedAt FROM ${LEDGER}
     WHERE direction='withdrawal' AND status IN ('reserved','in_flight','failed')`).get();
-  const invoiceChecks = db.prepare("SELECT COUNT(*) AS payments FROM ledger_entries WHERE direction='deposit' AND status='pending' AND bolt11 IS NULL").get();
+  const invoiceChecks = db.prepare(`SELECT COUNT(*) AS payments FROM ${LEDGER} WHERE direction='deposit' AND status='pending' AND bolt11 IS NULL`).get();
   return {events,unresolvedWithdrawals:unresolved,unresolvedInvoiceCreations:invoiceChecks.payments};
 }
 
@@ -1021,7 +1102,7 @@ function cleanupExpiredSessions() {
 // Record a new deposit invoice (pending). Throws on UNIQUE(payment_hash,'deposit').
 function createDepositRow({ userId, tableId, amountSats, paymentHash, bolt11, seatIndex }) {
   return db.prepare(`
-    INSERT INTO ledger_entries (user_id, table_id, direction, amount_sats, payment_hash, bolt11, status, seat_index)
+    INSERT INTO ${LEDGER} (user_id, table_id, direction, amount_sats, payment_hash, bolt11, status, seat_index)
     VALUES (?, ?, 'deposit', ?, ?, ?, 'pending', ?)
   `).run(userId, tableId, amountSats, paymentHash, bolt11 || null, seatIndex ?? null);
 }
@@ -1030,16 +1111,16 @@ function createDepositRow({ userId, tableId, amountSats, paymentHash, bolt11, se
 // invoices on stream reconnect). Returns { status, row }. Only the pending->settled
 // transition credits; everything else is a no-op classification.
 const settleDepositTx = db.transaction((paymentHash, amtPaidSat) => {
-  const row = db.prepare(`SELECT * FROM ledger_entries WHERE payment_hash = ? AND direction = 'deposit'`).get(paymentHash);
+  const row = db.prepare(`SELECT * FROM ${LEDGER} WHERE payment_hash = ? AND direction = 'deposit'`).get(paymentHash);
   if (!row) return { status: 'unknown', row: null };
   if (row.status === 'settled' || row.status === 'settled_unseated') return { status: 'already_settled', row };
   if (!['pending', 'expired'].includes(row.status)) return { status: row.status, row };
   if (Number(amtPaidSat) !== row.amount_sats) {
     if (!Number.isSafeInteger(Number(amtPaidSat)) || Number(amtPaidSat) <= 0) throw new Error('Invalid settled amount');
-    db.prepare(`UPDATE ledger_entries SET status='settled_unseated', amount_sats=?, settled_at=strftime('%s','now'), updated_at=strftime('%s','now') WHERE id=?`).run(Number(amtPaidSat), row.id);
+    db.prepare(`UPDATE ${LEDGER} SET status='settled_unseated', amount_sats=?, settled_at=strftime('%s','now'), updated_at=strftime('%s','now') WHERE id=?`).run(Number(amtPaidSat), row.id);
     return { status: 'amount_mismatch', row: { ...row, amount_sats: Number(amtPaidSat), status: 'settled_unseated' } };
   }
-  db.prepare(`UPDATE ledger_entries SET status='settled_unseated', settled_at=strftime('%s','now'), updated_at=strftime('%s','now') WHERE id=?`).run(row.id);
+  db.prepare(`UPDATE ${LEDGER} SET status='settled_unseated', settled_at=strftime('%s','now'), updated_at=strftime('%s','now') WHERE id=?`).run(row.id);
   return { status: 'settled', row: { ...row, status: 'settled_unseated' } };
 });
 function settleDeposit(paymentHash, amtPaidSat) { return settleDepositTx(paymentHash, amtPaidSat); }
@@ -1049,14 +1130,14 @@ function settleDeposit(paymentHash, amtPaidSat) { return settleDepositTx(payment
 // inside a single synchronous db.transaction.
 function insertWithdrawalReserved({ userId, tableId, amountSats, paymentHash, bolt11, seatIndex }) {
   return db.prepare(`
-    INSERT INTO ledger_entries (user_id, table_id, direction, amount_sats, payment_hash, bolt11, status, seat_index)
+    INSERT INTO ${LEDGER} (user_id, table_id, direction, amount_sats, payment_hash, bolt11, status, seat_index)
     VALUES (?, ?, 'withdrawal', ?, ?, ?, 'reserved', ?)
   `).run(userId, tableId, amountSats, paymentHash, bolt11 || null, seatIndex ?? null);
 }
 
 function updateLedgerStatus(id, status, opts = {}) {
   return db.prepare(`
-    UPDATE ledger_entries
+    UPDATE ${LEDGER}
     SET status = ?, updated_at = strftime('%s','now'),
         fee_sats = COALESCE(?, fee_sats),
         settled_at = COALESCE(?, settled_at)
@@ -1065,7 +1146,7 @@ function updateLedgerStatus(id, status, opts = {}) {
 }
 
 function getLedgerByHash(paymentHash, direction) {
-  return db.prepare(`SELECT * FROM ledger_entries WHERE payment_hash = ? AND direction = ?`).get(paymentHash, direction);
+  return db.prepare(`SELECT * FROM ${LEDGER} WHERE payment_hash = ? AND direction = ?`).get(paymentHash, direction);
 }
 // Compare-and-set status change. Returns true only when this call moved the row
 // out of one of the expected states, so a caller acting on a stale read (after
@@ -1074,7 +1155,7 @@ function transitionLedgerStatus(id, from, status, opts = {}) {
   const expected = Array.isArray(from) ? from : [from];
   if (!expected.length) return false;
   return db.prepare(`
-    UPDATE ledger_entries
+    UPDATE ${LEDGER}
     SET status = ?, updated_at = strftime('%s','now'),
         fee_sats = COALESCE(?, fee_sats),
         settled_at = COALESCE(?, settled_at)
@@ -1082,12 +1163,12 @@ function transitionLedgerStatus(id, from, status, opts = {}) {
   `).run(status, opts.feeSats ?? null, opts.settledAt ?? null, id, ...expected).changes === 1;
 }
 function getLedgerById(id) {
-  return db.prepare(`SELECT * FROM ledger_entries WHERE id = ?`).get(id);
+  return db.prepare(`SELECT * FROM ${LEDGER} WHERE id = ?`).get(id);
 }
 // Non-terminal rows the reconciler must resolve on startup / periodically.
 function getPendingLedger() {
   return db.prepare(`
-    SELECT * FROM ledger_entries
+    SELECT * FROM ${LEDGER}
     WHERE (direction='deposit' AND status='pending')
        OR (direction='withdrawal' AND status IN ('reserved','in_flight','failed'))
     ORDER BY created_at ASC
@@ -1096,26 +1177,32 @@ function getPendingLedger() {
 // An expired invoice can still settle an HTLC that was accepted before expiry.
 // Recheck a rotating bounded batch so stream outages never hide a late deposit.
 function getExpiredDeposits(limit = 25) {
-  return db.prepare("SELECT * FROM ledger_entries WHERE direction='deposit' AND status='expired' ORDER BY updated_at ASC, id ASC LIMIT ?").all(limit);
+  return db.prepare(`SELECT * FROM ${LEDGER} WHERE direction='deposit' AND status='expired' ORDER BY updated_at ASC, id ASC LIMIT ?`).all(limit);
 }
 function sumSettledDeposits() {
-  return db.prepare(`SELECT COALESCE(SUM(amount_sats),0) AS t FROM ledger_entries WHERE direction='deposit'
+  return db.prepare(`SELECT COALESCE(SUM(amount_sats),0) AS t FROM ${LEDGER} WHERE direction='deposit'
     AND status IN ('settled','settled_unseated','credited','withdrawn','refunded','refund_pending','amount_mismatch')`).get().t;
 }
 function sumSucceededWithdrawals() {
-  return db.prepare(`SELECT COALESCE(SUM(amount_sats),0) AS t FROM ledger_entries WHERE direction='withdrawal' AND status='succeeded'`).get().t;
+  return db.prepare(`SELECT COALESCE(SUM(amount_sats),0) AS t FROM ${LEDGER} WHERE direction='withdrawal' AND status='succeeded'`).get().t;
 }
 // ---- Books check inputs (services/payments.js booksCheck) -------------------
 // Every sat that arrived and is still the site's responsibility. A legacy
 // deposit with status 'refunded' was paid back out again, so it nets to zero
 // and is left out.
 function sumDepositsReceived() {
-  return db.prepare(`SELECT COALESCE(SUM(amount_sats),0) AS t FROM ledger_entries WHERE direction='deposit'
+  return db.prepare(`SELECT COALESCE(SUM(amount_sats),0) AS t FROM ${LEDGER} WHERE direction='deposit'
     AND status IN ('settled','settled_unseated','credited','withdrawn','refund_pending','amount_mismatch')`).get().t;
 }
 // Sats players spent on the site itself: no longer owed to anyone.
 function sumIdentifierRevenue() {
+  if (MONEY_PREFIX) return 0;
   return db.prepare('SELECT COALESCE(SUM(amount_sats),0) AS t FROM identifier_purchases').get().t;
+}
+// Grains the house has taken as rake: no longer owed to anyone.
+function sumRake() {
+  if (!MONEY_PREFIX) return 0;
+  return db.prepare('SELECT COALESCE(SUM(amount),0) AS t FROM xsl_rake').get().t;
 }
 // Accounts whose balance differs from the sum of their recorded transfers.
 // Positive diffSats = the balance holds sats its history cannot explain.
@@ -1125,10 +1212,10 @@ function accountHistoryMismatches(limit = 20) {
   return db.prepare(`
     SELECT u.user_id AS userId, COALESCE(c.amount_sats,0) AS balanceSats, COALESCE(h.net,0) AS historySats,
            COALESCE(c.amount_sats,0) - COALESCE(h.net,0) AS diffSats
-    FROM (SELECT user_id FROM wallet_credits WHERE table_id=? UNION SELECT user_id FROM account_transfers) u
-    LEFT JOIN wallet_credits c ON c.user_id=u.user_id AND c.table_id=?
+    FROM (SELECT user_id FROM ${CREDITS} WHERE table_id=? UNION SELECT user_id FROM ${TRANSFERS}) u
+    LEFT JOIN ${CREDITS} c ON c.user_id=u.user_id AND c.table_id=?
     LEFT JOIN (SELECT user_id, SUM(CASE WHEN kind IN (${marks}) THEN amount_sats ELSE -amount_sats END) AS net
-               FROM account_transfers GROUP BY user_id) h ON h.user_id=u.user_id
+               FROM ${TRANSFERS} GROUP BY user_id) h ON h.user_id=u.user_id
     WHERE COALESCE(c.amount_sats,0) <> COALESCE(h.net,0)
     ORDER BY ABS(COALESCE(c.amount_sats,0) - COALESCE(h.net,0)) DESC LIMIT ?
   `).all(ACCOUNT, ACCOUNT, ...ACCOUNT_CREDIT_KINDS, limit);
@@ -1136,47 +1223,47 @@ function accountHistoryMismatches(limit = 20) {
 // Deposits we still hold for a player who isn't seated (owed back to them): not
 // yet seated/claimed, or a refund in progress. Part of the solvency "owed" total.
 function sumHeldDeposits() {
-  return db.prepare(`SELECT COALESCE(SUM(amount_sats),0) AS t FROM ledger_entries
+  return db.prepare(`SELECT COALESCE(SUM(amount_sats),0) AS t FROM ${LEDGER}
     WHERE direction='deposit' AND status IN ('settled_unseated','refund_pending','amount_mismatch')`).get().t;
 }
 function getRecentLedger(limit = 100) {
-  return db.prepare(`SELECT * FROM ledger_entries ORDER BY created_at DESC, id DESC LIMIT ?`).all(Math.min(Math.max(parseInt(limit, 10) || 100, 1), 500));
+  return db.prepare(`SELECT * FROM ${LEDGER} ORDER BY created_at DESC, id DESC LIMIT ?`).all(Math.min(Math.max(parseInt(limit, 10) || 100, 1), 500));
 }
 // Deposits that settled but the player wasn't seated (e.g. socket churned while
 // paying). Claimed when the player reconnects / re-requests a buy-in.
 function getUnseatedDeposits(userId, tableId) {
-  return db.prepare(`SELECT * FROM ledger_entries WHERE user_id=? AND table_id=? AND direction='deposit' AND status='settled_unseated' ORDER BY created_at ASC`).all(userId, tableId);
+  return db.prepare(`SELECT * FROM ${LEDGER} WHERE user_id=? AND table_id=? AND direction='deposit' AND status='settled_unseated' ORDER BY created_at ASC`).all(userId, tableId);
 }
 // Settled-unseated deposits older than the grace window become internal credit.
 // Never send them to a profile Lightning address; only a withdrawal sends funds.
 function getRefundableDeposits(graceSec) {
   const cutoff = Math.floor(Date.now() / 1000) - (graceSec || 120);
-  return db.prepare(`SELECT * FROM ledger_entries WHERE direction='deposit' AND status='settled_unseated' AND settled_at IS NOT NULL AND settled_at < ? ORDER BY created_at ASC`).all(cutoff);
+  return db.prepare(`SELECT * FROM ${LEDGER} WHERE direction='deposit' AND status='settled_unseated' AND settled_at IS NOT NULL AND settled_at < ? ORDER BY created_at ASC`).all(cutoff);
 }
 
 // Funds that remain withdrawable without a live seat: idle exits and failed
 // cash-outs. Never use players.current_chips (a play-money/statistics field).
 function getWalletCredit(userId, tableId) {
-  return db.prepare('SELECT amount_sats FROM wallet_credits WHERE user_id=? AND table_id=?').get(userId, tableId)?.amount_sats || 0;
+  return db.prepare(`SELECT amount_sats FROM ${CREDITS} WHERE user_id=? AND table_id=?`).get(userId, tableId)?.amount_sats || 0;
 }
 function addWalletCredit(userId, tableId, amount) {
   if (!Number.isSafeInteger(amount) || amount < 0) throw new Error('Invalid wallet credit');
   if (getWalletCredit(userId, tableId) > Number.MAX_SAFE_INTEGER - amount) throw new Error('Wallet balance exceeds safe integer range');
-  db.prepare(`INSERT INTO wallet_credits(user_id,table_id,amount_sats) VALUES(?,?,?)
+  db.prepare(`INSERT INTO ${CREDITS}(user_id,table_id,amount_sats) VALUES(?,?,?)
     ON CONFLICT(user_id,table_id) DO UPDATE SET amount_sats=amount_sats+excluded.amount_sats`).run(userId, tableId, amount);
 }
 function takeWalletCredit(userId, tableId, amount) {
-  const r = db.prepare('UPDATE wallet_credits SET amount_sats=amount_sats-? WHERE user_id=? AND table_id=? AND amount_sats>=?').run(amount, userId, tableId, amount);
+  const r = db.prepare(`UPDATE ${CREDITS} SET amount_sats=amount_sats-? WHERE user_id=? AND table_id=? AND amount_sats>=?`).run(amount, userId, tableId, amount);
   if (amount && r.changes !== 1) throw new Error('Available funds changed — please retry');
 }
 function sumWalletCredits() {
-  return db.prepare('SELECT COALESCE(SUM(amount_sats),0) AS total FROM wallet_credits').get().total;
+  return db.prepare(`SELECT COALESCE(SUM(amount_sats),0) AS total FROM ${CREDITS}`).get().total;
 }
 function getWalletDeposits(userId, tableId) {
   return db.prepare(`SELECT payment_hash, amount_sats, status, created_at,
-    (SELECT expires_at FROM deposit_invoice_intents WHERE ledger_id=ledger_entries.id) AS expires_at,
+    (SELECT expires_at FROM ${INTENTS} WHERE ledger_id=${LEDGER}.id) AS expires_at,
     CASE WHEN status='pending' THEN bolt11 ELSE NULL END AS bolt11
-    FROM ledger_entries WHERE user_id=? AND table_id=? AND direction='deposit'
+    FROM ${LEDGER} WHERE user_id=? AND table_id=? AND direction='deposit'
     AND status IN ('pending','settled_unseated') ORDER BY id DESC LIMIT 5`).all(userId, tableId);
 }
 
@@ -1184,18 +1271,18 @@ function getWalletDeposits(userId, tableId) {
 const ACCOUNT = '__account__';
 function recordAccountTransfer(userId, tableId, kind, amount) {
   if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('Invalid transfer amount');
-  db.prepare('INSERT INTO account_transfers(user_id,table_id,kind,amount_sats) VALUES(?,?,?,?)').run(userId, tableId, kind, amount);
+  db.prepare(`INSERT INTO ${TRANSFERS}(user_id,table_id,kind,amount_sats) VALUES(?,?,?,?)`).run(userId, tableId, kind, amount);
 }
 // Lazy, transactional migration also collects late legacy refunds/deposits.
 function getAccountBalance(userId) {
   return db.transaction(() => {
-    const credits = db.prepare('SELECT * FROM wallet_credits WHERE user_id=? AND table_id<>? AND amount_sats>0').all(userId, ACCOUNT);
+    const credits = db.prepare(`SELECT * FROM ${CREDITS} WHERE user_id=? AND table_id<>? AND amount_sats>0`).all(userId, ACCOUNT);
     for (const row of credits) {
       takeWalletCredit(userId, row.table_id, row.amount_sats);
       addWalletCredit(userId, ACCOUNT, row.amount_sats);
       recordAccountTransfer(userId, row.table_id, 'recovered_credit', row.amount_sats);
     }
-    const deposits = db.prepare("SELECT * FROM ledger_entries WHERE user_id=? AND direction='deposit' AND status='settled_unseated'").all(userId);
+    const deposits = db.prepare(`SELECT * FROM ${LEDGER} WHERE user_id=? AND direction='deposit' AND status='settled_unseated'`).all(userId);
     for (const row of deposits) {
       addWalletCredit(userId, ACCOUNT, row.amount_sats);
       updateLedgerStatus(row.id, 'credited');
@@ -1214,13 +1301,13 @@ function creditAccount(userId, tableId, kind, amount) {
 function debitAccount(userId, tableId, kind, amount) {
   db.transaction(() => {
     if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('Invalid transfer amount');
-    if (getAccountBalance(userId) < amount) throw new Error('Insufficient account balance. Deposit sats first.');
+    if (getAccountBalance(userId) < amount) throw new Error(`Insufficient account balance. Deposit ${MONEY_UNIT} first.`);
     takeWalletCredit(userId, ACCOUNT, amount);
     recordAccountTransfer(userId, tableId, kind, amount);
   })();
 }
 function getAccountHistory(userId) {
-  return db.prepare('SELECT id,table_id,kind,amount_sats,created_at FROM account_transfers WHERE user_id=? ORDER BY id DESC LIMIT 20').all(userId);
+  return db.prepare(`SELECT id,table_id,kind,amount_sats,created_at FROM ${TRANSFERS} WHERE user_id=? ORDER BY id DESC LIMIT 20`).all(userId);
 }
 
 // Cleanup abuse log, expired challenges, and expired sessions every hour.
@@ -1234,6 +1321,8 @@ setInterval(() => {
 }, 3600000).unref();
 
 module.exports = {
+  MONEY_PREFIX, MONEY_UNIT,
+  MONEY_TABLES: { ledger: LEDGER, transfers: TRANSFERS, credits: CREDITS, intents: INTENTS, feeBudgets: FEE_BUDGETS, events: EVENTS },
   recordPaymentEvent, paymentMetrics,
   getNostrProfile, saveNostrProfile, getNip05Claim,
   ACCOUNT, getAccountBalance, creditAccount, debitAccount, recordAccountTransfer, getAccountHistory,
@@ -1279,7 +1368,6 @@ module.exports = {
   getAllHandSnapshots,
   deleteHandSnapshot,
   settleHand,
-  updateHandNostrEventId,
   // Lightning real-money ledger
   createDepositRow,
   settleDeposit,
@@ -1294,6 +1382,7 @@ module.exports = {
   sumSucceededWithdrawals,
   sumDepositsReceived,
   sumIdentifierRevenue,
+  sumRake,
   accountHistoryMismatches,
   sumHeldDeposits,
   getRecentLedger,

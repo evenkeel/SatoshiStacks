@@ -172,7 +172,11 @@ router.get('/tables', (req, res) => {
           })),
           handInProgress: game.handInProgress,
           pot: game.pot,
-          phase: game.phase
+          phase: game.phase,
+          name: config.TABLE_CONFIGS[tableId]?.name || tableId,
+          realMoney: config.isRealMoney(tableId),
+          currency: config.tableCurrency(tableId),
+          blinds: [game.smallBlind, game.bigBlind],
         });
       }
     }
@@ -227,7 +231,22 @@ router.get('/wallet', (req, res) => {
       feePolicy:{baseSats:config.LIGHTNING.withdrawalFeeBaseSats,ratePpm:config.LIGHTNING.withdrawalFeeRatePpm,
         limitSats:config.LIGHTNING.withdrawalFeeLimitSats,reserveSats:config.LIGHTNING.feeReserveSats,
         committedSats:paymentsRef?.outstandingFeeBudgets() || 0,maxPaths:config.LIGHTNING.maxPaymentPaths},
-      realMoneyEnabled: config.REALMONEY_ENABLED,
+      realMoneyEnabled: config.REALMONEY_ENABLED || config.SCRUPLE_ENABLED,
+      // 'sats' (Lightning) or 'grains' (Scruple). Every *Sats figure here is in this unit.
+      currency: config.MONEY_CURRENCY || 'sats',
+      scruple: config.SCRUPLE_ENABLED ? {
+        network: config.SCRUPLE.network,
+        depositConfirmations: config.SCRUPLE.depositConfirmations,
+        withdrawalFeeGrains: config.SCRUPLE.withdrawalFeeGrains,
+        minWithdrawalGrains: config.SCRUPLE.minWithdrawalGrains,
+        hotWalletCapGrains: config.SCRUPLE.hotWalletCapGrains,
+        // Last full check of the hot wallet against what players are owed.
+        status: paymentsRef?.status ? paymentsRef.status() : null,
+        depositAddresses: db.db.prepare('SELECT COUNT(*) AS n FROM xsl_deposit_addresses').get().n,
+        withdrawals: db.db.prepare(`SELECT ledger_id, address, net_grains, fee_charge_grains, txid, network_fee_grains,
+          prepared_at, first_broadcast_at, last_broadcast_at, confirmed_height, last_error
+          FROM xsl_withdrawal_txs ORDER BY ledger_id DESC LIMIT 50`).all(),
+      } : null,
       withdrawalsEnabled: paymentsRef ? paymentsRef.withdrawalsEnabled() : false,
       breaker: paymentsRef ? paymentsRef.breakerState() : { tripped: false, reason: null },
       // Read-only: owed vs. deposits − withdrawals − purchases. differenceSats must be 0.
@@ -238,6 +257,179 @@ router.get('/wallet', (req, res) => {
     res.set('Cache-Control','no-store').json(wallet);
   } catch (error) {
     console.error('[API] Error fetching wallet ledger:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// ---- Money view (read-only except for the breaker reset) ----------------------
+// Chips each player has on real-money tables right now.
+function liveTableStacks() {
+  const stacks = new Map(); // userId -> { total, tables: [{ tableId, stack }] }
+  if (!gamesRef) return stacks;
+  for (const [tableId, game] of gamesRef.entries()) {
+    if (!config.isRealMoney(tableId)) continue;
+    for (const p of game.players) {
+      if (!p) continue;
+      const entry = stacks.get(p.userId) || { total: 0, tables: [] };
+      const stack = (p.stack || 0) + (p.currentBet || 0);
+      entry.total += stack;
+      entry.tables.push({ tableId, stack });
+      stacks.set(p.userId, entry);
+    }
+  }
+  return stacks;
+}
+
+/**
+ * GET /api/admin/money — the operator's one-page picture: is the wallet
+ * covering what players are owed, do the books balance, what has the house
+ * earned, and what is moving in and out.
+ */
+router.get('/money', (req, res) => {
+  try {
+    const T = db.MONEY_TABLES;
+    const scrupleMode = !!config.SCRUPLE_ENABLED;
+    const day = Math.floor(Date.now() / 1000) - 24 * 60 * 60;
+    const week = Math.floor(Date.now() / 1000) - 7 * 24 * 60 * 60;
+    const one = (sql, ...args) => db.db.prepare(sql).get(...args);
+    const all = (sql, ...args) => db.db.prepare(sql).all(...args);
+    const rake = scrupleMode ? {
+      totalGrains: one('SELECT COALESCE(SUM(amount),0) AS t FROM xsl_rake').t,
+      last24hGrains: one('SELECT COALESCE(SUM(amount),0) AS t FROM xsl_rake WHERE created_at>=?', day).t,
+      last7dGrains: one('SELECT COALESCE(SUM(amount),0) AS t FROM xsl_rake WHERE created_at>=?', week).t,
+      handsRaked: one('SELECT COUNT(*) AS n FROM xsl_rake').n,
+      bps: config.SCRUPLE.rakeBps, capGrains: config.SCRUPLE.rakeCapGrains,
+      recent: all('SELECT hand_id, table_id, amount, pot_total, created_at FROM xsl_rake ORDER BY created_at DESC, hand_id DESC LIMIT 25'),
+    } : null;
+    const money = {
+      currency: config.MONEY_CURRENCY || 'sats',
+      mode: scrupleMode ? 'scruple' : config.REALMONEY_ENABLED ? 'lightning' : 'play',
+      cashierOpen: !!paymentsRef,
+      depositsEnabled: paymentsRef ? paymentsRef.depositsEnabled() : false,
+      withdrawalsEnabled: paymentsRef ? paymentsRef.withdrawalsEnabled() : false,
+      breaker: paymentsRef ? paymentsRef.breakerState() : { tripped: false, reason: null },
+      status: paymentsRef?.status ? paymentsRef.status() : null,
+      books: paymentsRef ? paymentsRef.booksReport() : null,
+      rake,
+      counts: {
+        accountsWithBalance: one(`SELECT COUNT(DISTINCT user_id) AS n FROM ${T.credits} WHERE amount_sats>0`).n,
+        depositAddresses: scrupleMode ? one('SELECT COUNT(*) AS n FROM xsl_deposit_addresses').n : 0,
+        openWithdrawals: one(`SELECT COUNT(*) AS n FROM ${T.ledger} WHERE direction='withdrawal' AND status IN ('reserved','in_flight','failed')`).n,
+      },
+      settings: scrupleMode ? {
+        network: config.SCRUPLE.network,
+        depositConfirmations: config.SCRUPLE.depositConfirmations,
+        withdrawalConfirmations: config.SCRUPLE.withdrawalConfirmations,
+        withdrawalFeeGrains: config.SCRUPLE.withdrawalFeeGrains,
+        minWithdrawalGrains: config.SCRUPLE.minWithdrawalGrains,
+        maxWithdrawalGrains: config.SCRUPLE.maxWithdrawalGrains,
+        hotWalletCapGrains: config.SCRUPLE.hotWalletCapGrains,
+        instantDeposits: config.SCRUPLE.instantDeposits,
+        // Unset limits fall back to the hot-wallet cap (see config.js).
+        // 0 = no limit.
+        instantDepositMaxGrains: config.SCRUPLE.instantDepositMaxGrains || config.SCRUPLE.instantExposureCapGrains || config.SCRUPLE.hotWalletCapGrains,
+        instantExposureCapGrains: config.SCRUPLE.instantExposureCapGrains || config.SCRUPLE.hotWalletCapGrains,
+      } : null,
+      // Deposits credited before they confirmed and not yet buried.
+      instantCredits: scrupleMode ? all('SELECT coin_key, txid, user_id, amount, credited_at, missing_since, reclaimed FROM xsl_instant_credits ORDER BY credited_at DESC') : [],
+      deposits: all(`SELECT id, user_id, amount_sats, payment_hash, status, created_at, settled_at FROM ${T.ledger}
+        WHERE direction='deposit' ORDER BY id DESC LIMIT 50`),
+      withdrawals: scrupleMode
+        ? all(`SELECT l.id, l.user_id, l.amount_sats, l.status, l.created_at, l.settled_at,
+            w.address, w.net_grains, w.fee_charge_grains, w.network_fee_grains, w.txid, w.confirmed_height, w.last_error
+            FROM ${T.ledger} l LEFT JOIN xsl_withdrawal_txs w ON w.ledger_id=l.id
+            WHERE l.direction='withdrawal' ORDER BY l.id DESC LIMIT 50`)
+        : all(`SELECT id, user_id, amount_sats, status, created_at, settled_at FROM ${T.ledger} WHERE direction='withdrawal' ORDER BY id DESC LIMIT 50`),
+    };
+    res.set('Cache-Control', 'no-store').json(money);
+  } catch (error) {
+    console.error('[API] Error building money view:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * GET /api/admin/accounts — every player who has ever held money here, with
+ * what they hold now and what has gone in and out.
+ */
+router.get('/accounts', (req, res) => {
+  try {
+    const T = db.MONEY_TABLES;
+    const stacks = liveTableStacks();
+    const rows = db.db.prepare(`
+      SELECT u.user_id AS userId, p.username, p.is_banned AS banned, p.last_seen AS lastSeen, p.hands_played AS handsPlayed,
+        COALESCE(c.balance,0) AS balance, COALESCE(d.total,0) AS deposited, COALESCE(d.n,0) AS deposits,
+        COALESCE(w.total,0) AS withdrawn, COALESCE(w.n,0) AS withdrawals, COALESCE(o.total,0) AS pendingWithdrawals, a.address AS depositAddress
+      FROM (SELECT user_id FROM ${T.credits} UNION SELECT user_id FROM ${T.ledger} UNION SELECT user_id FROM xsl_deposit_addresses) u
+      LEFT JOIN players p ON p.user_id=u.user_id
+      LEFT JOIN (SELECT user_id, SUM(amount_sats) AS balance FROM ${T.credits} GROUP BY user_id) c ON c.user_id=u.user_id
+      LEFT JOIN (SELECT user_id, SUM(amount_sats) AS total, COUNT(*) AS n FROM ${T.ledger}
+        WHERE direction='deposit' AND status IN ('settled','settled_unseated','credited','withdrawn','refund_pending','amount_mismatch') GROUP BY user_id) d ON d.user_id=u.user_id
+      LEFT JOIN (SELECT user_id, SUM(amount_sats) AS total, COUNT(*) AS n FROM ${T.ledger}
+        WHERE direction='withdrawal' AND status='succeeded' GROUP BY user_id) w ON w.user_id=u.user_id
+      LEFT JOIN (SELECT user_id, SUM(amount_sats) AS total FROM ${T.ledger}
+        WHERE direction='withdrawal' AND status IN ('reserved','in_flight','failed') GROUP BY user_id) o ON o.user_id=u.user_id
+      LEFT JOIN xsl_deposit_addresses a ON a.user_id=u.user_id`).all();
+    const seen = new Set(rows.map(r => r.userId));
+    // Someone seated with chips but no other record yet still belongs on the list.
+    for (const userId of stacks.keys()) if (!seen.has(userId)) rows.push({ userId, username: null, banned: 0, lastSeen: null, handsPlayed: 0,
+      balance: 0, deposited: 0, deposits: 0, withdrawn: 0, withdrawals: 0, pendingWithdrawals: 0, depositAddress: null });
+    const accounts = rows.map(r => {
+      const atTables = stacks.get(r.userId)?.total || 0;
+      return { ...r, banned: !!r.banned, atTables, tables: stacks.get(r.userId)?.tables || [],
+        // Everything the site owes this player right now.
+        owed: r.balance + atTables + r.pendingWithdrawals,
+        // What they are up or down: what they hold and took out, less what they put in.
+        net: r.balance + atTables + r.pendingWithdrawals + r.withdrawn - r.deposited };
+    }).sort((a, b) => b.owed - a.owed || (b.lastSeen || 0) - (a.lastSeen || 0));
+    res.set('Cache-Control', 'no-store').json({ currency: config.MONEY_CURRENCY || 'sats', accounts });
+  } catch (error) {
+    console.error('[API] Error listing accounts:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * GET /api/admin/accounts/:userId — one player's money history.
+ */
+router.get('/accounts/:userId', (req, res) => {
+  try {
+    const userId = String(req.params.userId || '');
+    if (!/^[0-9a-f]{64}$/.test(userId)) return res.status(400).json({ success: false, error: 'Invalid player id' });
+    const T = db.MONEY_TABLES;
+    const scrupleMode = !!config.SCRUPLE_ENABLED;
+    res.set('Cache-Control', 'no-store').json({
+      userId, currency: config.MONEY_CURRENCY || 'sats',
+      player: db.db.prepare('SELECT user_id, username, hands_played, hands_won, is_banned AS banned, first_seen, last_seen FROM players WHERE user_id=?').get(userId) || null,
+      balance: db.getAccountBalanceReadOnly ? db.getAccountBalanceReadOnly(userId)
+        : db.db.prepare(`SELECT COALESCE(SUM(amount_sats),0) AS t FROM ${T.credits} WHERE user_id=?`).get(userId).t,
+      tables: liveTableStacks().get(userId)?.tables || [],
+      depositAddress: scrupleMode ? (db.db.prepare('SELECT address FROM xsl_deposit_addresses WHERE user_id=?').get(userId)?.address || null) : null,
+      transfers: db.db.prepare(`SELECT kind, table_id, amount_sats, created_at FROM ${T.transfers} WHERE user_id=? ORDER BY id DESC LIMIT 200`).all(userId),
+      ledger: scrupleMode
+        ? db.db.prepare(`SELECT l.id, l.direction, l.amount_sats, l.status, l.payment_hash, l.created_at, l.settled_at, w.address, w.txid, w.net_grains, w.last_error
+            FROM ${T.ledger} l LEFT JOIN xsl_withdrawal_txs w ON w.ledger_id=l.id WHERE l.user_id=? ORDER BY l.id DESC LIMIT 200`).all(userId)
+        : db.db.prepare(`SELECT id, direction, amount_sats, status, created_at, settled_at FROM ${T.ledger} WHERE user_id=? ORDER BY id DESC LIMIT 200`).all(userId),
+    });
+  } catch (error) {
+    console.error('[API] Error loading account:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * POST /api/admin/breaker/reset — resume payments after the circuit breaker
+ * tripped. The operator's decision alone: the server never clears it itself.
+ */
+router.post('/breaker/reset', (req, res) => {
+  try {
+    if (!paymentsRef) return res.status(503).json({ success: false, error: 'The cashier is not running' });
+    const before = paymentsRef.breakerState();
+    paymentsRef.resetBreaker();
+    console.warn(`[Admin] Circuit breaker reset by the operator (was: ${before.tripped ? before.reason : 'not tripped'})`);
+    res.json({ success: true, was: before, now: paymentsRef.breakerState() });
+  } catch (error) {
+    console.error('[API] Error resetting breaker:', error);
     res.status(500).json({ success: false, error: error.message });
   }
 });

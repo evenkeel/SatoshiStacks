@@ -10,16 +10,44 @@ const NUM_SEATS = 6;
 //  TABLE CONFIGURATION — derive from URL
 // ============================================================
 const TABLE_CONFIGS = {
-  station100: { id: 'station100', name: 'Station 100', emoji: '', smallBlind: 50, bigBlind: 100, minBuyin: 5000, maxBuyin: 10000, mode: 'open', minPlayers: 2, realMoney: true },
+  station100: { id: 'station100', path: 'station100', name: 'Station 100', emoji: '', smallBlind: 50, bigBlind: 100, minBuyin: 5000, maxBuyin: 10000, mode: 'open', minPlayers: 2, realMoney: true, currency: 'sats' },
+  // The Scruple table. Every amount is in grains (100,000,000 grains = 1 XSL).
+  silo1000: { id: 'silo1000', path: 'silo1000', name: 'Silo 1000', emoji: '', smallBlind: 500, bigBlind: 1000, minBuyin: 20000, maxBuyin: 100000, mode: 'open', minPlayers: 2, realMoney: true, currency: 'grains' },
 };
 
 function getTableIdFromPath() {
   const path = window.location.pathname.replace(/\/$/, '').split('/').pop();
-  return TABLE_CONFIGS[path] ? path : 'station100';
+  const table = Object.values(TABLE_CONFIGS).find(config => config.path === path);
+  return table ? table.id : 'station100';
 }
 
 const myTableId = getTableIdFromPath();
 const myTableConfig = TABLE_CONFIGS[myTableId];
+// Everything on the felt is shown in this table's currency.
+const tableCurrency = window.StacksAmounts.use(myTableConfig.currency);
+const moneyName = window.StacksAmounts.name(tableCurrency);   // 'bitcoin' | 'Scruple'
+const moneyUnit = window.StacksAmounts.unit(tableCurrency);   // 'sats' | 'grains'
+// The account may be held in another currency than this table plays in (the
+// bitcoin table is free play on a Scruple site). The server says which.
+let accountCurrency = tableCurrency;
+// On a Scruple site the old name is crossed out wherever it is shown (the
+// server adds this class to the page; see server.js).
+const SCRUPLE_BRAND = document.body.classList.contains('brand-scruple');
+const SITE_NAME_HTML = SCRUPLE_BRAND ? '<s class="brand-old">Satoshi</s><span class="brand-new">Scruple</span>Stacks' : 'SatoshiStacks';
+// A tab title is plain text, so "Satoshi" is struck out with combining stroke
+// characters. Fonts disagree about where those go. Most draw the stroke on the
+// letter it follows. Apple's system font draws it centred on the letter's right
+// edge, which crosses out the wrong letters, so there the short stroke is used
+// and moved one place to the left (starting on a no-break space before the S).
+function struckOldName(apple) {
+  const letters = [...'Satoshi'];
+  if (!apple) return letters.map(letter => letter + '\u0336').join('');
+  return '\u00a0\u0335' + letters.slice(0, -1).map(letter => letter + '\u0335').join('') + letters.at(-1);
+}
+const APPLE_FONT = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
+const SITE_TITLE = SCRUPLE_BRAND ? `${struckOldName(APPLE_FONT)} Scruple Stacks` : 'Satoshi Stacks';
+function fmtAccount(n) { return window.StacksAmounts.format(n, accountCurrency); }
+function setAccountCurrency(currency) { if (currency === 'sats' || currency === 'grains') accountCurrency = currency; }
 
 // ============================================================
 //  MOBILE DETECTION
@@ -547,6 +575,7 @@ function storeAuthSession(verifyData) {
   myPubkeyHex = verifyData.pubkeyHex;
   myNpub = verifyData.npub;
   availableCashoutSats = verifyData.profile.availableSats || 0;
+  setAccountCurrency(verifyData.profile.accountCurrency);
   myNostrName = verifyData.profile.name;
   myNostrPicture = verifyData.profile.picture;
   myUserId = myPubkeyHex;
@@ -901,7 +930,7 @@ function updateWalletButtons() {
   const account = $('accountSignIn');
   if (account) { account.textContent = myUserId ? myUsername : 'Sign in with Nostr'; account.disabled = !!myUserId; }
   const cashout = $('recoverFundsBtn');
-  if (cashout) { cashout.hidden = !myUserId; cashout.textContent = `Account · ${fmt(availableCashoutSats || 0)}`; }
+  if (cashout) { cashout.hidden = !myUserId; cashout.textContent = `Account · ${fmtAccount(availableCashoutSats || 0)}`; }
   // The corner shows only the essentials; profile and sign-out live in the menu.
   document.body.classList.toggle('signed-in', !!myUserId);
   const who = $('signedInAs');
@@ -991,6 +1020,7 @@ async function tryRestoreSession(retries = 2) {
       myPubkeyHex = data.pubkeyHex;
       myNpub = data.npub;
       availableCashoutSats = data.profile.availableSats || 0;
+      setAccountCurrency(data.profile.accountCurrency);
       myNostrName = data.profile.name;
       myNostrPicture = data.profile.picture;
       myUserId = myPubkeyHex;
@@ -1156,7 +1186,8 @@ function setupCommonSocketHandlers() {
     updateWalletButtons();
     const mode = $('tableModeLabel');
     // Two parts, so the desktop corner can stack them and stay narrow.
-    const modeParts = [state.realMoney ? 'Real bitcoin' : 'Demo chips', `${fmt(state.smallBlind)} / ${fmt(state.bigBlind)}`];
+    // A real-money table shows just its stakes; only play chips get a label.
+    const modeParts = [...(state.realMoney ? [] : ['Demo chips']), `${fmt(state.smallBlind)} / ${fmt(state.bigBlind)}`];
     if (mode && mode.dataset.label !== modeParts.join('|')) {
       mode.dataset.label = modeParts.join('|');
       mode.replaceChildren(...modeParts.map(text => Object.assign(document.createElement('span'), { textContent: text })));
@@ -1173,7 +1204,10 @@ function setupCommonSocketHandlers() {
   socket.on('wallet-state', state => {
     if (state.tableId !== myTableId || state.userId !== myPubkeyHex) return;
     availableCashoutSats = state.availableSats || 0;
+    setAccountCurrency(state.currency);
     if (['cashout','cashout-pending'].includes(walletView)) renderCashoutState(state);
+    // The deposit screen keeps its address and QR code; only the list of coins on their way is redrawn.
+    if (walletView === 'scruple-deposit' && state.scruple && $('scrupleIncoming')) $('scrupleIncoming').innerHTML = window.StacksWalletUI.incomingHTML(state.scruple);
     if (walletView === 'buyin-invoice' && activeBuyinDetails) {
       const deposit = (state.deposits || []).find(row => row.payment_hash === activeBuyinDetails.paymentHash);
       if (!deposit || deposit.status !== 'pending') {
@@ -1204,23 +1238,55 @@ function setupCommonSocketHandlers() {
     walletView = 'cashout';
     lastCashoutView = '';
     walletStateRequestedAt = 0;
-    showWalletModal('Your SatoshiStacks account', '<p role="status">Checking your balance…</p>');
+    showWalletModal(`Your ${SITE_NAME_HTML} account`, '<p role="status">Checking your balance…</p>');
     connectAsObserver();
     showToast(`${fmt(amountSats)} returned to your account.`, 'info');
   });
-  socket.on('account-deposit-confirmed', () => requestWalletState());
+  socket.on('account-deposit-confirmed', ({ amountSats } = {}) => {
+    requestWalletState();
+    if (accountCurrency !== 'grains') return;
+    showToast(`${fmtAccount(amountSats)} added to your account.`, 'info');
+    if (walletView === 'scruple-deposit') startCashout();
+  });
+  // Scruple: the player's own permanent deposit address.
+  socket.on('deposit-address', details => {
+    if (!details || details.userId !== myPubkeyHex || details.tableId !== myTableId) return;
+    walletRequestPending = false;
+    if (walletView !== 'deposit-preparing') return;
+    fetchWalletState().then(state => {
+      if (state.scruple?.depositAddress) showScrupleDeposit(state.scruple, scrupleDepositNeeded);
+      else { walletView = 'cashout'; lastCashoutView = ''; renderCashoutState(state); }
+    }).catch(error => showToast(error.message));
+  });
   socket.on('cashout-pending', () => {
     walletView = 'cashout-pending';
-    showWalletModal('Withdrawal pending', '<p class="wallet-status" role="status">The withdrawal amount is reserved in your account. Waiting for the Lightning payment result…</p>');
+    showWalletModal('Withdrawal pending', `<p class="wallet-status" role="status">The withdrawal amount is reserved in your account. ${accountCurrency === 'grains' ? 'Sending it to the Scruple network…' : 'Waiting for the Lightning payment result…'}</p>`);
     requestWalletState();
   });
   socket.on('cashout-result', (res) => {
     if (!res) return;
+    if (accountCurrency === 'grains') {
+      // The server answered: this request is settled one way or the other, so
+      // the next withdrawal is a new request even with the same details.
+      scrupleWithdrawal = null;
+      walletStateRequestedAt = 0;
+      requestWalletState();
+      if (res.status === 'succeeded') showToast('Withdrawal confirmed on the Scruple network.', 'info');
+      else if (res.status === 'in_flight') showToast(res.txid ? 'Withdrawal sent. It is final after a couple of confirmations.' : 'Withdrawal accepted. It will be sent shortly.', 'info');
+      if (walletView === 'cashout-pending') { walletView = 'cashout'; lastCashoutView = ''; fetchWalletState().then(renderCashoutState).catch(error => showToast(error.message)); }
+      return;
+    }
     availableCashoutSats = 0;
     requestWalletState();
     if (res.status === 'succeeded') { closeWalletModal(); showToast('Withdrawal confirmed — sent to your receiving wallet!', 'info'); }
     else if (res.status === 'in_flight') { walletView = 'cashout'; lastCashoutView = ''; fetchWalletState().then(renderCashoutState).catch(error => showToast(error.message)); }
 
+  });
+  // Scruple: a withdrawal moved on (sent, or confirmed).
+  socket.on('cashout-update', (status) => {
+    walletStateRequestedAt = 0;
+    requestWalletState();
+    if (status?.status === 'succeeded') showToast('Withdrawal confirmed on the Scruple network.', 'info');
   });
   socket.on('cashout-failed', ({ message }) => {
     closeWalletModal();
@@ -1257,7 +1323,7 @@ function setupCommonSocketHandlers() {
     if (!line || !line.trim()) return;
     addPlayByPlay(line);
     if (type === 'summary') {
-      const result = summarizeHandResult(line);
+      const result = summarizeHandResult(line, tableCurrency === 'grains' ? fmt : undefined);
       if (result) { addChatMessage('Hand summary', result, true); showTableResult(result); }
     }
     currentHandLog.push(line);
@@ -2314,7 +2380,7 @@ function applyDeckColors() {
   });
 }
 
-function summarizeHandResult(line) {
+function summarizeHandResult(line, format) {
   // The server's final seat summaries already aggregate split and side-pot
   // payouts. Only summarize winners; never expose cards from a folded hand.
   const shown = /^Seat [1-6]: (.+) showed \[[^\]]+\] and won \((\d+)\) with (.+)$/.exec(line);
@@ -2322,9 +2388,10 @@ function summarizeHandResult(line) {
   const match = shown || folded;
   if (!match) return null;
   const name = match[1].replace(/(?: \((?:button|small blind|big blind)\))+$/, '');
-  const amount = '₿\u00a0' + Number(match[2]).toLocaleString('en-US');
-  return shown ? `${name} won ${amount} chips with ${match[3]}.` :
-    `${name} won ${amount} chips — everyone else folded.`;
+  // Sats tables keep their wording; other currencies name their own unit.
+  const amount = format ? format(Number(match[2])) : '₿\u00a0' + Number(match[2]).toLocaleString('en-US') + ' chips';
+  return shown ? `${name} won ${amount} with ${match[3]}.` :
+    `${name} won ${amount} — everyone else folded.`;
 }
 
 function addChatMessage(author, text, isSystem) {
@@ -2412,6 +2479,7 @@ function renderHistoryView() {
     text.textContent = '';
     if (prev) prev.disabled = true;
     if (next) next.disabled = true;
+    if ($('histShare')) $('histShare').disabled = true;
     return;
   }
 
@@ -2423,6 +2491,64 @@ function renderHistoryView() {
   text.textContent = handHistories[idx].history;
   if (prev) prev.disabled = idx <= 0;
   if (next) next.disabled = idx >= handHistories.length - 1;
+  // Only a finished hand the player was dealt into can be shared.
+  const share = $('histShare');
+  if (share) {
+    const mine = /(^|\n)Dealt to /.test(handHistories[idx].history || '');
+    share.disabled = !!handHistories[idx].inProgress || !mine;
+    share.title = share.disabled ? (mine ? 'You can share this hand once it is over' : 'You can share hands you played') : 'Post this hand to Nostr from your own account';
+  }
+}
+
+// ---- Share one hand to Nostr ------------------------------------------------
+// Hands are never posted automatically. A player may post one they played,
+// as a note signed by their own Nostr key; the server only checks it and
+// passes it to the relays (routes/hand-share.js).
+let pendingHandShare = null;
+async function openHandShare() {
+  const hand = handHistories[histViewIdx];
+  if (!hand) { showToast('There is no hand to share yet.'); return; }
+  if (!mySessionToken) { showToast('Sign in to share a hand to Nostr.'); return; }
+  if (hand.inProgress) { showToast('You can share this hand once it is over.'); return; }
+  const token = mySessionToken;
+  try {
+    const response = await fetch(`/api/my/hands/${encodeURIComponent(hand.handId)}/share`, { headers: { 'x-session-token': token }, cache: 'no-store' });
+    const data = await response.json();
+    if (!response.ok || !data.success) throw new Error(data.error || 'This hand cannot be shared.');
+    if (mySessionToken !== token) return;
+    pendingHandShare = { handId: hand.handId, token, content: data.content, tags: data.tags, busy: false };
+    walletView = 'hand-share'; // account updates must not redraw over this dialog
+    showWalletModal('Share this hand to Nostr', window.StacksHandShare.dialogHTML(data));
+  } catch (error) { showToast(error.message || 'This hand cannot be shared.'); }
+}
+async function confirmHandShare() {
+  const share = pendingHandShare;
+  const status = $('handShareStatus'), button = document.querySelector('[data-action="confirm-share-hand"]');
+  if (!share || share.busy || !status || !button) return;
+  if (mySessionToken !== share.token) { status.textContent = 'You signed out. Sign in and share again.'; return; }
+  const signer = localProfileSigner || (localStorage.getItem('ss_authMethod') === 'nip07' ? window.nostr : nip46Signer);
+  if (!signer || typeof signer.signEvent !== 'function') {
+    status.textContent = 'Your Nostr signing key is not available in this tab. Sign out, sign in again with your signer, then share.';
+    return;
+  }
+  share.busy = true; button.disabled = true;
+  status.textContent = 'Waiting for your signature…';
+  try {
+    const event = window.StacksHandShare.buildEvent(share, $('handShareComment')?.value, Math.floor(Date.now() / 1000));
+    const signedEvent = await window.StacksProviders.withTimeout(() => signer.signEvent(event),
+      { timeoutMs: 90000, message: 'Signing timed out. Unlock your signer and try again.' });
+    if (pendingHandShare !== share || mySessionToken !== share.token) return;
+    status.textContent = 'Posting to Nostr…';
+    const response = await fetch(`/api/my/hands/${encodeURIComponent(share.handId)}/share`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-session-token': share.token }, body: JSON.stringify({ signedEvent }) });
+    const data = await response.json();
+    if (!response.ok || !data.success) throw new Error(data.error || 'The hand could not be shared.');
+    pendingHandShare = null;
+    showWalletModal('Shared to Nostr', window.StacksHandShare.resultHTML(data));
+  } catch (error) {
+    share.busy = false; button.disabled = false;
+    status.textContent = error.message || 'The hand could not be shared.';
+  }
 }
 
 // ============================================================
@@ -2474,6 +2600,7 @@ function initChat() {
     } catch (error) { showToast('Could not copy. Select the history text and copy it manually.'); }
   }
   $('histCopy')?.addEventListener('click', () => copyHistory(false));
+  $('histShare')?.addEventListener('click', openHandShare);
   $('histCopyId')?.addEventListener('click', () => copyHistory(true));
   $('histLive')?.addEventListener('click', () => { histViewIdx = handHistories.length - 1; renderHistoryView(); });
 
@@ -2552,9 +2679,13 @@ function initChat() {
 
 function openTableOptions() {
   const state = gameState || myTableConfig;
-  const mode = gameState ? (state.realMoney ? 'Real bitcoin' : 'Demo chips') : 'Connecting…';
   const seated = gameState ? (gameState.players || []).filter(Boolean).length : 0;
-  $('tableOptionsSummary').textContent = `${seated} / ${NUM_SEATS} seated · ${fmt(state.smallBlind)} / ${fmt(state.bigBlind)} blinds · Buy-in ${fmt(state.minBuyin)}–${fmt(state.maxBuyin)} · ${mode}`;
+  const parts = [`${seated} / ${NUM_SEATS} seated`, `${fmt(state.smallBlind)} / ${fmt(state.bigBlind)} blinds`, `Buy-in ${fmt(state.minBuyin)}–${fmt(state.maxBuyin)}`];
+  if (!gameState) parts.push('Connecting…');
+  else if (!state.realMoney) parts.push('Demo chips');
+  // Players are told what the house takes.
+  if (gameState && state.rakeBps > 0) parts.push(`Rake ${state.rakeBps / 100}% of pots that see a flop${state.rakeCap ? `, at most ${fmt(state.rakeCap)}` : ''}`);
+  $('tableOptionsSummary').textContent = parts.join(' · ');
   const dialog = $('tableOptions');
   if (!dialog.open) dialog.showModal();
 }
@@ -2756,9 +2887,9 @@ function requestRealMoneyBuyin() {
   const body =
     `<p id="buyinAccountBalance" role="status">Checking account balance…</p><div class="wallet-amount">Choose your buy-in</div>` +
     `<div class="wallet-buyin-value"><b id="rmBuyinAmt">${fmt(max)}</b></div>` +
-    `<input id="rmBuyinSlider" class="wallet-slider" aria-label="Buy-in amount in bitcoin (sats)" type="range" min="${min}" max="${max}" step="100" value="${max}">` +
+    `<input id="rmBuyinSlider" class="wallet-slider" aria-label="Buy-in amount in ${moneyName} (${moneyUnit})" type="range" min="${min}" max="${max}" step="${tableCurrency === 'grains' ? 1000 : 100}" value="${max}">` +
     `<div class="wallet-slider-ends"><span>${fmt(min)}</span><span>${fmt(max)}</span></div>` +
-    `<button class="wallet-btn" data-action="generate-buyin-invoice">Buy in from account</button><button class="wallet-btn secondary" data-action="account-deposit">Deposit bitcoin</button>`;
+    `<button class="wallet-btn" data-action="generate-buyin-invoice">Buy in from account</button><button class="wallet-btn secondary" data-action="account-deposit">Deposit ${moneyName}</button>`;
   showWalletModal('Buy in', body);
   fetchWalletState().then(state => { const label=$('buyinAccountBalance'); if (label) label.textContent=`Available in your account: ${fmt(state.availableSats)}`; }).catch(error=>showToast(error.message));
   const slider = document.getElementById('rmBuyinSlider');
@@ -2766,11 +2897,40 @@ function requestRealMoneyBuyin() {
   if (slider && amt) slider.addEventListener('input', () => { amt.textContent = fmt(Number(slider.value)); });
 }
 
-async function showAccountDeposit(defaultAmount = 10000) {
+// ---- Scruple deposits: one permanent address per player, no invoice ----
+let scrupleDepositNeeded = 0;
+let scrupleDepositAddress = null;
+function showScrupleDeposit(scruple, needed = 0) {
+  walletView = 'scruple-deposit';
+  scrupleDepositAddress = scruple.depositAddress;
+  showWalletModal('Deposit Scruple', window.StacksWalletUI.depositHTML(scruple, needed));
+  const qr = $('scrupleDepositQR');
+  if (qr && typeof QRCode !== 'undefined') new QRCode(qr, { text: scruple.depositAddress, width: 180, height: 180, correctLevel: QRCode.CorrectLevel.M });
+  else if (qr) qr.remove();
+}
+async function copyScrupleAddress() {
+  if (!scrupleDepositAddress) return;
+  try { await navigator.clipboard.writeText(scrupleDepositAddress); showToast('Deposit address copied.', 'info'); }
+  catch (_) { showToast('Clipboard unavailable. Select the address and copy it, or scan the QR code.'); }
+}
+
+async function showAccountDeposit(defaultAmount) {
   try {
     const state = await fetchWalletState();
     if (!state.depositsEnabled) {
       walletView = 'cashout'; lastCashoutView = ''; renderCashoutState(state); return;
+    }
+    if (state.rail === 'scruple') {
+      const needed = Number.isSafeInteger(defaultAmount) && defaultAmount > 0 ? defaultAmount : 0;
+      if (state.scruple?.depositAddress) { showScrupleDeposit(state.scruple, needed); return; }
+      if (!socket?.connected || !mySessionToken || walletRequestPending) return;
+      walletRequestPending = true;
+      scrupleDepositNeeded = needed;
+      walletView = 'deposit-preparing';
+      showWalletModal('Deposit Scruple', '<p role="status">Getting your deposit address…</p>');
+      socket.emit('account-deposit-request', { tableId: myTableId, sessionToken: mySessionToken });
+      setTimeout(() => { if (walletView === 'deposit-preparing') { walletRequestPending = false; startCashout(); } }, 15000);
+      return;
     }
     const pending = state.deposits.find(row => row.status === 'pending' && row.bolt11 && row.expiresAt > Date.now()/1000);
     if (pending) { showBuyinInvoice({bolt11:pending.bolt11, amountSats:pending.amount_sats,
@@ -2820,7 +2980,7 @@ async function generateBuyinInvoice() {
     if (funds.availableSats < amountSats) { showAccountDeposit(amountSats - funds.availableSats); return; }
 
     walletView = 'buyin-preparing';
-    showWalletModal('Buy in', '<div class="wallet-status" role="status">Moving bitcoin from your account to the table…</div>');
+    showWalletModal('Buy in', `<div class="wallet-status" role="status">Moving ${moneyName} from your account to the table…</div>`);
     socket.emit('buyin-request', { tableId:myTableId, sessionToken:mySessionToken, amountSats });
     // Recover a lost seating response from authoritative state; never pay again.
     setTimeout(async () => {
@@ -2882,14 +3042,19 @@ async function fetchWalletState() {
 
 function renderCashoutState(state) {
   if (!['cashout','cashout-pending'].includes(walletView)) return;
-  const signature = JSON.stringify([state.availableSats,state.error,state.withdrawalsEnabled,state.depositsEnabled,state.payments,state.tableStackSats,state.seated,state.canReturnStack,state.transfers,state.lightningStatus,state.canBuyIn,state.pendingWithdrawalSats,state.deposits]);
+  const signature = JSON.stringify([state.availableSats,state.error,state.withdrawalsEnabled,state.depositsEnabled,state.payments,state.tableStackSats,state.seated,state.canReturnStack,state.transfers,state.lightningStatus,state.canBuyIn,state.pendingWithdrawalSats,state.deposits,state.rail,state.scruple]);
   if (signature === lastCashoutView && walletView !== 'cashout-pending') return;
   lastCashoutView = signature;
   const invoice = $('cashoutInvoice')?.value;
   const withdrawalAmount = $('withdrawalAmount')?.value;
+  const scrupleAddress = $('scrupleAddress')?.value;
+  const typing = document.activeElement?.id;
   walletView = 'cashout';
-  showWalletModal('Your SatoshiStacks account', window.StacksWalletUI.cashoutHTML(state));
+  showWalletModal(`Your ${SITE_NAME_HTML} account`, window.StacksWalletUI.cashoutHTML(state));
   if (withdrawalAmount && $('withdrawalAmount')) $('withdrawalAmount').value=withdrawalAmount;
+  if (scrupleAddress && $('scrupleAddress')) $('scrupleAddress').value=scrupleAddress;
+  // A background refresh must not take the cursor out of the field being typed in.
+  if (['scrupleAddress','withdrawalAmount'].includes(typing) && $(typing)) $(typing).focus();
   if (invoice && $('cashoutInvoice')) { $('cashoutInvoice').value=invoice; $('cashoutInvoice').closest('details').open=true; }
 }
 async function startCashout() {
@@ -2897,12 +3062,12 @@ async function startCashout() {
   walletBusy=true;
   walletView='cashout';
   lastCashoutView='';
-  showWalletModal('Your SatoshiStacks account','<p class="wallet-status" role="status">Checking your balance…</p>');
+  showWalletModal(`Your ${SITE_NAME_HTML} account`,'<p class="wallet-status" role="status">Checking your balance…</p>');
   try {
 
     const funds=await fetchWalletState();
     renderCashoutState(funds);
-  } catch(error) { showWalletModal('Your SatoshiStacks account',`<p class="wallet-status" role="alert">${esc(error.message)}</p><button class="login-back-btn" data-action="refresh-cashout">Try again</button>`); }
+  } catch(error) { showWalletModal(`Your ${SITE_NAME_HTML} account`,`<p class="wallet-status" role="alert">${esc(error.message)}</p><button class="login-back-btn" data-action="refresh-cashout">Try again</button>`); }
   finally { walletBusy=false; }
 }
 async function confirmCashout(usePastedInvoice=false) {
@@ -2932,6 +3097,43 @@ async function confirmCashout(usePastedInvoice=false) {
     showWalletModal('Withdrawal pending','<p class="wallet-status" role="status">Request sent. Waiting for the server to reserve your balance and confirm the Lightning payment…</p>');
   } catch(error) { showToast(error.message || 'Withdrawal canceled'); }
   finally { walletBusy=false; updateWalletButtons(); document.querySelectorAll('#walletModal .wallet-btn').forEach(button=>button.disabled=false); }
+}
+
+// ---- Scruple withdrawals: an address and an amount ----
+// The request id travels with the request. Sending the same details again
+// after a lost reply repeats the id, and the server never pays one id twice.
+let scrupleWithdrawal = null;
+function newRequestId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+async function confirmScrupleCashout() {
+  if (walletBusy || !socket?.connected || !mySessionToken) return;
+  const token = mySessionToken;
+  const address = ($('scrupleAddress')?.value || '').trim();
+  const amount = Number($('withdrawalAmount')?.value);
+  walletBusy = true;
+  document.querySelectorAll('#walletModal .wallet-btn').forEach(button => { button.disabled = true; });
+  try {
+    const funds = await fetchWalletState();
+    if (funds.error) throw new Error(funds.error);
+    if (!funds.withdrawalsEnabled) throw new Error('Withdrawals are temporarily unavailable. Your balance remains recorded.');
+    const limits = funds.scruple || {};
+    if (!address) throw new Error('Enter the Scruple address to send to.');
+    if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('Enter a whole number of grains.');
+    if (amount > funds.availableSats) throw new Error('Choose an amount within your available balance.');
+    if (amount < limits.minWithdrawalGrains) throw new Error(`The smallest withdrawal is ${fmtAccount(limits.minWithdrawalGrains)}.`);
+    if (token !== mySessionToken || !socket?.connected) throw new Error('Your session changed. Reconnect and check your balance before withdrawing.');
+    if (!scrupleWithdrawal || scrupleWithdrawal.address !== address || scrupleWithdrawal.amount !== amount) {
+      scrupleWithdrawal = { requestId: newRequestId(), address, amount };
+    }
+    walletView = 'cashout-pending';
+    socket.emit('cashout-request', { tableId: myTableId, sessionToken: token, address, amount, requestId: scrupleWithdrawal.requestId });
+    showWalletModal('Withdrawal pending', '<p class="wallet-status" role="status">Request sent. Waiting for the server to reserve your balance and send the payment…</p>');
+  } catch (error) {
+    showToast(error.message || 'Withdrawal canceled');
+    document.querySelectorAll('#walletModal .wallet-btn').forEach(button => { button.disabled = false; });
+  }
+  finally { walletBusy = false; updateWalletButtons(); }
 }
 
 async function payBuyinWithWallet() {
@@ -3288,7 +3490,13 @@ async function init() {
   });
 
   // Set page title from table config
-  document.title = `${myTableConfig.emoji ? myTableConfig.emoji + ' ' : ''}${myTableConfig.name} – Satoshi Stacks`;
+  document.title = `${myTableConfig.emoji ? myTableConfig.emoji + ' ' : ''}${myTableConfig.name} – ${SITE_TITLE}`;
+  // The page is one file for every table: name it and show its stakes before the first state arrives.
+  if ($('tableName')) $('tableName').textContent = myTableConfig.name;
+  if ($('tableOptionsEyebrow')) $('tableOptionsEyebrow').textContent = myTableConfig.name.toUpperCase();
+  if ($('tableModeLabel')) $('tableModeLabel').replaceChildren(...[`${NUM_SEATS} seats`, `${fmt(myTableConfig.smallBlind)} / ${fmt(myTableConfig.bigBlind)}`]
+    .map(text => Object.assign(document.createElement('span'), { textContent: text })));
+  if ($('tablePotAmount')) $('tablePotAmount').textContent = fmt(0);
 
   initChat();
   initBuyinDialog();
@@ -3356,9 +3564,12 @@ document.addEventListener('click', (e) => {
     case 'generate-buyin-invoice': generateBuyinInvoice(); break;
     case 'confirm-cashout': confirmCashout(); break;
     case 'confirm-pasted-cashout': confirmCashout(true); break;
+    case 'confirm-scruple-cashout': confirmScrupleCashout(); break;
+    case 'copy-scruple-address': copyScrupleAddress(); break;
     case 'refresh-cashout': startCashout(); break;
     case 'copy-buyin-invoice': copyBuyinInvoice(); break;
     case 'close-wallet': closeWalletModal(); break;
+    case 'confirm-share-hand': confirmHandShare(); break;
     case 'submit-bunker': submitBunkerLogin(); break;
     case 'nip07-login': handleNIP07Login(); break;
     case 'show-private-key': showPrivateKeyScreen(); break;

@@ -14,6 +14,13 @@
     const secret = tools.generateSecretKey();
     return makeSigner(tools, secret);
   }
+  // A shared hand is a plain note marked as a hand history that mentions nobody
+  // and replies to nothing: only topic and subject tags are allowed on it.
+  function isHandNote(event) {
+    return event?.kind === 1 && typeof event.content === 'string' && Array.isArray(event.tags)
+      && event.tags.every(tag => Array.isArray(tag) && tag.length === 2 && (tag[0] === 't' || tag[0] === 'subject') && typeof tag[1] === 'string')
+      && event.tags.some(tag => tag[0] === 't' && tag[1] === 'hand-history');
+  }
   function makeSigner(tools, secret) {
     let destroyed = false;
     const assertActive = () => { if (destroyed) throw new Error('This key has been cleared. Sign in again.'); };
@@ -25,8 +32,9 @@
         async getPublicKey() { assertActive(); return pubkey; },
         async signEvent(event) {
           assertActive();
-          // Only authentication and the explicitly requested profile setup.
-          if (event.kind !== 22242 && event.kind !== 0) throw new Error('Only sign-in challenges and profiles may be signed.');
+          // Only authentication, the explicitly requested profile setup, and a
+          // hand the player chose to share. This key never signs a general note.
+          if (event.kind !== 22242 && event.kind !== 0 && !isHandNote(event)) throw new Error('Only sign-in challenges, profiles and shared hands may be signed.');
           return tools.finalizeEvent(event, secret);
         },
         destroy() { secret.fill(0); destroyed = true; },

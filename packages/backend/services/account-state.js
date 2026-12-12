@@ -2,8 +2,16 @@
 
 // Account records remain available before a node is connected and during an
 // outage. Only the live payments service can enable external money movement.
-function accountState({ db, config, games, payments, userId, tableId, watchOnly = false }) {
+//
+// The account is held in ONE currency (config.MONEY_CURRENCY: sats over
+// Lightning, or grains of Scruple). Fields named *Sats carry that currency;
+// `currency` says which, and `tableCurrency` says what the table plays in. A
+// table in another currency is a play-money table.
+function accountState({ db, config, games, payments, accountPayments = payments, userId, tableId, watchOnly = false }) {
   const realMoney = config.isRealMoney(tableId);
+  const currency = config.MONEY_CURRENCY || 'sats';
+  const rail = currency === 'grains' ? 'scruple' : 'lightning';
+  const ledger = db.MONEY_TABLES.ledger;
   const availableSats = db.getAccountBalance(userId);
   const game = realMoney ? games.get(tableId) : null;
   const stack = game?.players.find(player => player && player.userId === userId);
@@ -12,21 +20,50 @@ function accountState({ db, config, games, payments, userId, tableId, watchOnly 
   const lightningStatus = !realMoney ? 'disabled' : !payments ? 'offline' :
     !depositsEnabled && !withdrawalsEnabled ? 'paused' : 'ready';
   const pendingWithdrawalSats = db.db.prepare(`SELECT COALESCE(SUM(amount_sats),0) AS total
-    FROM ledger_entries WHERE user_id=? AND direction='withdrawal'
+    FROM ${ledger} WHERE user_id=? AND direction='withdrawal'
     AND status IN ('reserved','in_flight','failed')`).get(userId).total;
-  return {
+  const state = {
     tableId, userId, realMoney, watchOnly, lightningStatus,
+    currency, rail, tableCurrency: config.tableCurrency?.(tableId) || 'sats',
     availableSats, creditSats: availableSats, pendingWithdrawalSats,
     tableStackSats: stack?.stack || 0, seated: !!stack,
     canReturnStack: !!stack && !!game.canCashOut(userId).ok,
     canBuyIn: realMoney && !!payments && !payments.breakerState().tripped && !watchOnly,
     depositsEnabled, withdrawalsEnabled,
-    payments: db.db.prepare(`SELECT payment_hash,amount_sats,status,created_at,settled_at
-      FROM ledger_entries WHERE user_id=? AND direction='withdrawal' ORDER BY id DESC LIMIT 20`).all(userId),
-    deposits: db.getWalletDeposits(userId, db.ACCOUNT).map(row => ({ ...row,
-      expiresAt: row.expires_at || row.created_at + config.LIGHTNING.invoiceExpirySec })),
     transfers: db.getAccountHistory(userId),
   };
+  if (rail === 'scruple') {
+    const S = config.SCRUPLE;
+    // Each withdrawal with where it went, so a player can look it up on chain.
+    state.payments = db.db.prepare(`SELECT l.payment_hash, l.amount_sats, l.status, l.created_at, l.settled_at,
+        w.address, w.txid, w.net_grains AS netGrains, w.fee_charge_grains AS feeGrains
+      FROM ${ledger} l LEFT JOIN xsl_withdrawal_txs w ON w.ledger_id = l.id
+      WHERE l.user_id=? AND l.direction='withdrawal' ORDER BY l.id DESC LIMIT 20`).all(userId);
+    state.deposits = [];
+    state.scruple = {
+      network: S.network,
+      // The player's permanent address, once one has been created for them.
+      depositAddress: accountPayments?.depositAddressFor(userId) || null,
+      depositConfirmations: S.depositConfirmations,
+      // Deposits up to this size are credited within seconds of being sent (0 = never).
+      // With no limit of its own, that is every deposit the site accepts.
+      instantDepositMaxGrains: S.instantDeposits ? (S.instantDepositMaxGrains || S.instantExposureCapGrains || S.hotWalletCapGrains) : 0,
+      instantDepositsAll: !!S.instantDeposits && !S.instantDepositMaxGrains,
+      minDepositGrains: config.SCRUPLE_DUST_GRAINS,
+      // Coins seen on chain that are not credited yet.
+      incoming: accountPayments?.playerActivity(userId).incoming || [],
+      withdrawalFeeGrains: S.withdrawalFeeGrains,
+      minWithdrawalGrains: S.minWithdrawalGrains,
+      maxWithdrawalGrains: S.maxWithdrawalGrains,
+      withdrawalConfirmations: S.withdrawalConfirmations,
+    };
+    return state;
+  }
+  state.payments = db.db.prepare(`SELECT payment_hash,amount_sats,status,created_at,settled_at
+    FROM ${ledger} WHERE user_id=? AND direction='withdrawal' ORDER BY id DESC LIMIT 20`).all(userId);
+  state.deposits = db.getWalletDeposits(userId, db.ACCOUNT).map(row => ({ ...row,
+    expiresAt: row.expires_at || row.created_at + config.LIGHTNING.invoiceExpirySec }));
+  return state;
 }
 
 module.exports = { accountState };

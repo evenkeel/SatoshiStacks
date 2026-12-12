@@ -7,7 +7,11 @@ const {forwarder,parseAddress} = require('../services/lightning-address');
 const DOMAIN = 'satoshistacks.com';
 const IDENTIFIER_PRICE_SATS = 10000;
 // Preserve the existing site identifier and prevent impersonation of staff.
-const IDENTIFIERS = { allen: '8a3a9236d0eae6bc92eb17782d57e828a01f03cd28d3c68297c7e19d374b9419' };
+const IDENTIFIERS = {
+  allen: '8a3a9236d0eae6bc92eb17782d57e828a01f03cd28d3c68297c7e19d374b9419',
+  // The site's admin account, used to post about the site (hootie@satoshistacks.com).
+  hootie: '75362e9c696a9c90f14197d38e613ab62d516a6fcb792f6ed5d8335f492c94ff',
+};
 const RESERVED = new Set(['_', 'admin', 'administrator', 'support', 'help', 'security', 'root', 'postmaster', 'abuse', 'satoshistacks', 'satoshi-stacks', 'www', 'api', 'nostr', ...Object.keys(IDENTIFIERS)]);
 const validName = name => typeof name === 'string' && /^[a-z0-9][a-z0-9_-]{2,29}$/.test(name) && !RESERVED.has(name);
 function nip05Lookup(req, res) {
@@ -38,7 +42,7 @@ function validateProfile(event, pubkey) {
     return null;
   } catch (_) { return 'Invalid signed profile.'; }
 }
-function createProfileRoutes({ publish = nostr.publishProfile, onUpdate = () => {}, canPurchase = () => false, receiver = forwarder } = {}) {
+function createProfileRoutes({ publish = nostr.publishProfile, onUpdate = () => {}, canPurchase = () => false, purchasesOffered = () => true, receiver = forwarder } = {}) {
   const router = Router();
   const writes = new Map();
   router.use((req,res,next) => {
@@ -53,7 +57,7 @@ function createProfileRoutes({ publish = nostr.publishProfile, onUpdate = () => 
   router.get('/', (req,res) => {
     const event = db.getNostrProfile(req.player.user_id);
     const forwardingAddress = db.db.prepare('SELECT address FROM identifier_forwarding WHERE pubkey=?').get(req.player.user_id)?.address || null;
-    res.json({success:true,event,profile:event ? JSON.parse(event.content) : {name:req.player.nostr_name || '',picture:req.player.nostr_picture || '',lud16:req.player.lud16 || '',nip05:req.player.nip05 || ''},claimName:db.getNip05Claim(req.player.user_id),forwardingAddress,domain:DOMAIN,priceSats:IDENTIFIER_PRICE_SATS,purchasesEnabled:!!canPurchase(),availableSats:db.getAccountBalance(req.player.user_id)});
+    res.json({success:true,event,profile:event ? JSON.parse(event.content) : {name:req.player.nostr_name || '',picture:req.player.nostr_picture || '',lud16:req.player.lud16 || '',nip05:req.player.nip05 || ''},claimName:db.getNip05Claim(req.player.user_id),forwardingAddress,domain:DOMAIN,priceSats:IDENTIFIER_PRICE_SATS,purchasesEnabled:!!canPurchase(),purchasesOffered:!!purchasesOffered(),availableSats:db.getAccountBalance(req.player.user_id)});
   });
   router.post('/', async (req,res) => {
     const now = Date.now();
@@ -114,7 +118,7 @@ function createProfileRoutes({ publish = nostr.publishProfile, onUpdate = () => 
     try { published = await publish(event); } catch (_) { /* saved locally; client can retry */ }
     const availableSats = db.getAccountBalance(event.pubkey);
     const receipt = chargedSats ? `Purchased ${claimName}@${DOMAIN} for 10,000 sats. Account balance: ${availableSats.toLocaleString('en-US')} sats. ` : '';
-    res.json({success:true,profile,event,claimName:db.getNip05Claim(event.pubkey),forwardingAddress:forwarding || null,published,chargedSats,priceSats:IDENTIFIER_PRICE_SATS,purchasesEnabled:!!canPurchase(),availableSats,
+    res.json({success:true,profile,event,claimName:db.getNip05Claim(event.pubkey),forwardingAddress:forwarding || null,published,chargedSats,priceSats:IDENTIFIER_PRICE_SATS,purchasesEnabled:!!canPurchase(),purchasesOffered:!!purchasesOffered(),availableSats,
       message:receipt + (published ? 'Profile saved and published to Nostr.' : 'Profile saved here. Nostr relays did not confirm publication; save again to retry.')});
   });
   return router;

@@ -2,7 +2,35 @@
 
 Six-seat Texas Hold’em with Nostr sign-in and custodial sats accounts.
 
-Table: [satoshistacks.com/station100](https://satoshistacks.com/station100).
+Live: [satoshistacks.com](https://satoshistacks.com) opens the Scruple table, [Silo 1000](https://satoshistacks.com/silo1000). The original table, [Station 100](https://satoshistacks.com/station100), is open for play money.
+
+## Scruple table
+
+The site can run on [Scruple](https://scruple.money) (XSL) instead of Lightning.
+With `SCRUPLE_ENABLED=true`:
+
+- **Silo 1000** at `/silo1000` is the real-money table: blinds 500/1,000
+  grains, buy-in 20,000 to 100,000 grains (100,000,000 grains are 1 XSL). The
+  site's home page redirects to it.
+- Deposits go to a personal on-chain address and are credited within seconds
+  of being sent, before they confirm. Withdrawals go to any Scruple address the
+  player enters, less a flat 1,000-grain fee, are paid only from confirmed
+  coins, and are final after two confirmations.
+- The house takes a rake of 1% of each pot that sees a flop, at most 3,000
+  grains a hand. Nothing is taken from a hand that ends before the flop.
+- On a Scruple site the page is served with the old name crossed out
+  ("~~Satoshi~~ Scruple Stacks"). The files and the Lightning-mode page are unchanged.
+- `/admin` (admin token) shows the wallet against what players are owed, the
+  books, rake income, every account, and each deposit and withdrawal.
+- Station 100 stays open as a play-money table. Accounts hold grains; the
+  Lightning ledger is kept in its own tables and is not touched.
+- Username purchases (priced in sats) are not offered.
+
+Lightning and Scruple cannot both be on: the server keeps one real-money ledger
+at a time and refuses to start with both switches set. Everything below about
+Lightning still describes `REALMONEY_ENABLED=true`. Setup, safety checks and
+what to do when a payment sticks are in
+[the Scruple runbook](deployment/scruple-runbook.md).
 
 ## Player flow
 
@@ -46,6 +74,8 @@ npm run dev
 
 Visit `http://localhost:3001/station100`. `REALMONEY_ENABLED=false` starts a labeled demo with no LND requirement.
 
+To work on the Scruple table, run a private node (`scruple node --network devnet --txindex`), build the helper (`cargo build --release` in `tools/scruple-teller`), create a wallet, and set the Scruple section of `.env` with `SCRUPLE_NETWORK=devnet`. Devnet coins are mined locally and are worth nothing.
+
 For six persistent demo opponents, run `DEMO_ORIGIN=http://127.0.0.1:3001 npm run demo:bots`
 in another terminal (use port 39006 for the visual preview). Bots use their own
 private cards, hand strength, wager size, and varied aggression to bet, raise,
@@ -67,7 +97,8 @@ Tests cover reconciler races, deposit recovery, per-player rate limits, crash-re
 - `packages/backend`: Express, Socket.IO, SQLite, authoritative engine, LND adapter, payments, authentication, and admin endpoints.
 - `packages/frontend`: vanilla browser client, NIP-07 and WebLN adapters, NIP-46 fallback.
 - `packages/shared`: secure shuffle and hand evaluation.
-- `deployment`: provisioning, deployment, Nginx, and wallet release runbook.
+- `deployment`: provisioning, deployment, Nginx, and the Lightning and Scruple runbooks.
+- `tools/scruple-teller`: small Rust helper over the official Scruple wallet library. It derives deposit addresses and signs withdrawals; it never broadcasts.
 
 Table motion follows server-state transitions: clockwise dealing, board reveals,
 grouped bets and pot collection, and payouts to every winner. Repeated updates
@@ -86,6 +117,8 @@ presentation layer (see [the November 15 review](REVIEW-2026-11-15.md)). The dea
 markers are omitted. The pot uses a bounded sample of up to 24 chip icons above
 the board, with the exact amount shown below it. The top-center chip tray opens
 sound/chat settings and hand history.
+
+Hands are never posted to Nostr by the server. A player can share one finished hand they played from the Hand History panel (**Share**): the page shows exactly what will be posted, the player signs a note with their own key, and the server checks it (their signature, that hand's text, no mentions, an optional short comment) before passing it to the relays. The note shows that player's own hole cards and whatever was shown at the table.
 
 Public player responses use a safe field allowlist. Relay profile events require a valid signature and matching author. Payouts no longer depend on profile Lightning addresses or an LNURL resolver.
 

@@ -195,3 +195,21 @@
 .poker-app .wallet-btn:disabled { opacity: .5; cursor: not-allowed; filter: none; }
 
 .poker-app .wallet-modal { max-height: calc(100dvh - 32px); overflow-y: auto; }
+
+/* Scruple deposit address and withdrawal details */
+.poker-app .wallet-address { margin: 10px 0; padding: 10px; border: 1px solid #60767c; border-radius: 7px; background: #14252e; color: #f5eedf; font-family: ui-monospace, monospace; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; word-break: break-all; user-select: all; text-align: center; }
+.poker-app .wallet-balance-coins { font-size: 13px; opacity: 0.8; font-variant-numeric: tabular-nums; }
+.poker-app .wallet-txid { opacity: 0.7; font-family: ui-monospace, monospace; font-size: 11px; }
+.poker-app a.wallet-btn { display: block; text-align: center; text-decoration: none; }
+body.poker-app .wallet-invoice-input.wallet-grains-input[type="number"] { background-image: none; padding-left: 10px; }
+
+/* Scruple branding: the old name crossed out, the new one written in. */
+.brand-scruple .table-neon-sign { background-image: url('/img/scruple-wordmark.svg?v=1'); }
+body.poker-app.brand-scruple:not(.is-mobile) .brand-wordmark { width: 128px; }
+body.poker-app.brand-scruple.is-mobile .brand-wordmark { width: 112px; }
+.brand-old { text-decoration: line-through; text-decoration-color: #ff2e7e; text-decoration-thickness: .14em; opacity: .75; }
+.brand-new { display: inline-block; margin: 0 .22em 0 .12em; color: #fffbe8; font-style: italic; transform: rotate(-4deg); text-shadow: .07em .07em 0 #ff2e7e; }
+
+/* Share one hand to Nostr */
+.poker-app .hand-share-preview { max-height: 220px; overflow: auto; margin: 10px 0; padding: 10px; border: 1px solid #60767c; border-radius: 7px; background: #14252e; color: #f5eedf; font: 11px/1.5 ui-monospace, monospace; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.poker-app .hand-share-comment { font-family: inherit; font-size: 13px; }

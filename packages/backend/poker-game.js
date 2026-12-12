@@ -45,6 +45,11 @@ class PokerGame {
     // backed by a confirmed deposit. Gates rebuy() and is defense-in-depth alongside
     // the socket-handler gating. Set from config.isRealMoney(tableId) at creation.
     this.realMoney = !!options.realMoney;
+    // House rake: rakeBps hundredths of a percent of each pot that sees a flop
+    // ("no flop, no drop"), never more than rakeCap chips. 0 = no rake.
+    this.rakeBps = Math.max(0, Math.floor(Number(options.rakeBps) || 0));
+    this.rakeCap = Math.max(0, Math.floor(Number(options.rakeCap) || 0));
+    this.handRake = 0; // taken from the hand being settled
     this.players = new Array(NUM_SEATS).fill(null);
     this.deck = [];
     this.communityCards = [];
@@ -341,6 +346,7 @@ class PokerGame {
     this.handCount++;
     this.handStartedAt = Date.now();
     this.currentHandId = `SS-${randomUUID()}`;
+    this.handRake = 0;
     this.pot = 0;
     this.potChips = [];
     this.communityCards = [];
@@ -853,6 +859,16 @@ class PokerGame {
   }
 
   /**
+   * The house's share of a pot. Nothing when the hand ended before the flop.
+   */
+  computeRake(potTotal) {
+    if (!(this.rakeBps > 0) || this.communityCards.length < 3 || !(potTotal > 0)) return 0;
+    let rake = Math.floor(potTotal * this.rakeBps / 10000);
+    if (this.rakeCap > 0) rake = Math.min(rake, this.rakeCap);
+    return Math.max(0, Math.min(rake, potTotal));
+  }
+
+  /**
    * End hand and award pot
    */
   endHand() {
@@ -871,9 +887,12 @@ class PokerGame {
     if (active.length <= 1) {
       // Everyone folded - single winner (or no winner if somehow 0 active)
       if (active.length === 1) {
-        const winAmount = this.pot;
-        active[0].stack += this.pot;
-        this.recordEvent('payout', {userId:active[0].userId, amount:this.pot, pot:'pot', stackAfter:active[0].stack});
+        const rake = this.computeRake(this.pot);
+        this.handRake = rake;
+        if (rake > 0) this.recordEvent('rake', {amount:rake, pot:this.pot});
+        const winAmount = this.pot - rake;
+        active[0].stack += winAmount;
+        this.recordEvent('payout', {userId:active[0].userId, amount:winAmount, pot:'pot', stackAfter:active[0].stack});
         active[0]._histShare = winAmount;
         winners = [active[0]];
         this.emitLog(`${active[0].username} collected ${winAmount} from pot`, 'winner');
@@ -896,6 +915,17 @@ class PokerGame {
 
       // Calculate side pots and distribute
       const pots = this.calculateSidePots();
+      // The rake comes out of every pot in proportion to its size, before any
+      // of it is shared out; leftover single chips come off the pots in order.
+      const potTotal = pots.reduce((sum, pot) => sum + pot.amount, 0);
+      const rake = this.computeRake(potTotal);
+      this.handRake = rake;
+      if (rake > 0) {
+        let left = rake;
+        for (const pot of pots) { const part = Math.floor(rake * pot.amount / potTotal); pot.amount -= part; left -= part; }
+        for (const pot of pots) { if (left <= 0) break; const take = Math.min(left, pot.amount); pot.amount -= take; left -= take; }
+        this.recordEvent('rake', {amount:rake, pot:potTotal});
+      }
       const potResults = [];
       pots.forEach((pot, potIdx) => {
         const potWinners = this.findPotWinners(pot.eligible);
@@ -966,7 +996,7 @@ class PokerGame {
     // === HAND HISTORY: Summary ===
     this.emitLog(`*** SUMMARY ***`, 'phase');
     const totalPot = this.players.reduce((s, p) => s + (p ? p.totalInvested || 0 : 0), 0);
-    this.emitLog(`Total pot ${totalPot}`, 'summary');
+    this.emitLog(`Total pot ${totalPot}${this.handRake > 0 ? ` | Rake ${this.handRake}` : ''}`, 'summary');
     if (this.communityCards.length > 0) {
       this.emitLog(`Board ${this.cardsStr(this.communityCards)}`, 'summary');
     }
@@ -1051,7 +1081,7 @@ class PokerGame {
   /**
    * Save completed hand to database using atomic settlement.
    * Single transaction: hand record + player records + chip updates + snapshot cleanup.
-   * Returns handId for Nostr publishing.
+   * Returns the hand id.
    */
   saveHandToDatabase(startTime, winners) {
     try {
@@ -1105,7 +1135,8 @@ class PokerGame {
         big_blind: this.bigBlind,
         button_seat: this.dealerSeat,
         pot_total: playerData.reduce((sum, p) => sum + p.total_bet, 0),
-        rake: 0,
+        rake: this.handRake || 0,
+        real_money: this.realMoney,
         community_cards: this.communityCards,
         hand_history: handHistoryText,
         events: this.currentHandEvents,
@@ -1140,12 +1171,8 @@ class PokerGame {
         }
       });
 
-      // Publish hand history to Nostr (fire-and-forget — failure doesn't affect game)
-      if (this.onPublishHandHistory) {
-        const playerPubkeys = playerData.map(p => p.user_id);
-        this.onPublishHandHistory(handHistoryText, handId, this.tableId, playerPubkeys);
-      }
-
+      // Hands are never posted anywhere by the server. A player who wants to
+      // share one posts it from their own Nostr account (routes/hand-share.js).
       return handId;
 
     } catch (error) {
@@ -1358,6 +1385,8 @@ class PokerGame {
       minBuyin: this.minBuyin,
       maxBuyin: this.maxBuyin,
       realMoney: this.realMoney,
+      rakeBps: this.rakeBps,
+      rakeCap: this.rakeCap,
       lastRaise: this.lastRaise,
       currentBetToCall: this.getMaxBet(),
       yourTurn: this.handInProgress && this.phase !== 'showdown' && this.players[this.currentPlayerIndex]?.userId === userId
@@ -1793,6 +1822,9 @@ class PokerGame {
       minBuyin: this.minBuyin,
       maxBuyin: this.maxBuyin,
       realMoney: this.realMoney,
+      rakeBps: this.rakeBps,
+      rakeCap: this.rakeCap,
+      handRake: this.handRake,
       players: this.players.map(p => {
         if (!p) return null;
         return {
@@ -1865,7 +1897,10 @@ class PokerGame {
       minBuyin: snapshot.minBuyin || 2000,
       maxBuyin: snapshot.maxBuyin || 10000,
       realMoney: !!snapshot.realMoney,
+      rakeBps: snapshot.rakeBps,
+      rakeCap: snapshot.rakeCap,
     });
+    game.handRake = snapshot.handRake || 0;
 
     // Restore players
     game.players = snapshot.players.map(p => {

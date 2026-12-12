@@ -166,6 +166,7 @@ router.post('/verify', validateBody(schemas.authVerify), (req, res) => {
         picture: player.nostr_picture,
         lud16: player.lud16 || null,
         availableSats: db.getAccountBalance(player.pubkey_hex),
+        accountCurrency: config.MONEY_CURRENCY || 'sats',
         chips: player.current_chips
       }
     });
@@ -213,6 +214,7 @@ router.get('/session', (req, res) => {
         picture: player.nostr_picture,
         lud16: player.lud16 || null,
         availableSats: db.getAccountBalance(player.pubkey_hex),
+        accountCurrency: config.MONEY_CURRENCY || 'sats',
         chips: player.current_chips
       }
     });

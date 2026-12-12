@@ -47,6 +47,93 @@ const LIGHTNING = {
   maxDepositSats: integerSetting('MAX_DEPOSIT_SATS', 100000, 1),
 };
 
+// ==================== SCRUPLE / REAL MONEY ====================
+// Second master switch. When true, tables whose currency is 'grains' take real
+// Scruple (XSL): each player gets a personal on-chain deposit address and can
+// withdraw to any Scruple address. The site keeps ONE real-money ledger at a
+// time, so this cannot be combined with REALMONEY_ENABLED (Lightning); the
+// Lightning code is untouched and comes back by flipping the two switches.
+const SCRUPLE_ENABLED = process.env.SCRUPLE_ENABLED === 'true';
+const SCRUPLE = {
+  network: process.env.SCRUPLE_NETWORK || 'mainnet', // mainnet | testnet | devnet
+  rpc: process.env.SCRUPLE_RPC || '127.0.0.1:18332',
+  cookieFile: process.env.SCRUPLE_COOKIE_FILE || null,   // <node data dir>/.cookie
+  walletPath: process.env.SCRUPLE_WALLET_PATH || null,   // hot wallet file
+  tellerPath: process.env.SCRUPLE_TELLER_PATH || null,   // scruple-teller binary
+  // Blocks a deposit must be buried under before it is credited (1 = first block).
+  depositConfirmations: integerSetting('SCRUPLE_DEPOSIT_CONFIRMATIONS', 2, 1, 1000),
+  // Small deposits are credited as soon as the node has held them in its
+  // mempool for a few seconds with no competing transaction. Scruple's mempool
+  // rules (first-seen, output-preserving fee bumps, double-spend proofs) stop an
+  // ordinary sender from taking such a payment back; a miner still can, by
+  // putting a conflicting payment straight into a block. The two limits below
+  // bound what that could ever cost: one deposit, and all unburied ones together.
+  instantDeposits: process.env.SCRUPLE_INSTANT_DEPOSITS !== 'false',
+  // 0 = no limit of its own. Unset, the unburied total is bounded by the
+  // hot-wallet cap if there is one, and otherwise not at all.
+  instantDepositMaxGrains: integerSetting('SCRUPLE_INSTANT_DEPOSIT_MAX_GRAINS', 0, 0),
+  instantExposureCapGrains: integerSetting('SCRUPLE_INSTANT_EXPOSURE_CAP_GRAINS', 0, 0),
+  instantDelayMs: integerSetting('SCRUPLE_INSTANT_DELAY_MS', 10000, 0, 600000),
+  // Blocks after which a withdrawal is final. Until then it is re-sent if the network drops it.
+  withdrawalConfirmations: integerSetting('SCRUPLE_WITHDRAWAL_CONFIRMATIONS', 2, 1, 1000),
+  // A coin pays a withdrawal only once it is this deep in the chain.
+  spendConfirmations: integerSetting('SCRUPLE_SPEND_CONFIRMATIONS', 2, 1, 1000),
+  // Optional limits; 0 = none. With a cap, new deposits are refused (the
+  // address is hidden) once the site owes that much in total.
+  hotWalletCapGrains: integerSetting('SCRUPLE_HOT_WALLET_CAP_GRAINS', 0, 0),
+  maxWithdrawalGrains: integerSetting('SCRUPLE_MAX_WITHDRAWAL_GRAINS', 0, 0),
+  // Smallest withdrawal. The network refuses outputs under 5,000 grains.
+  minWithdrawalGrains: integerSetting('SCRUPLE_MIN_WITHDRAWAL_GRAINS', 10000, 5000),
+  // Flat network fee taken out of each withdrawal. It pays the miner fee, so the
+  // hot wallet never shrinks below what players are owed.
+  withdrawalFeeGrains: integerSetting('SCRUPLE_WITHDRAWAL_FEE_GRAINS', 1000, 0),
+  feeRate: integerSetting('SCRUPLE_FEE_RATE', 1, 1, 1000), // grains per byte
+  // House rake on the real-money table: this many hundredths of a percent of
+  // each pot that sees a flop, never more than the cap. 100 = 1%.
+  rakeBps: integerSetting('SCRUPLE_RAKE_BPS', 100, 0, 1000),
+  rakeCapGrains: integerSetting('SCRUPLE_RAKE_CAP_GRAINS', 3000, 0),
+  pollMs: integerSetting('SCRUPLE_POLL_MS', 10000, 500, 600000),
+  rpcTimeoutMs: integerSetting('SCRUPLE_RPC_TIMEOUT_MS', 10000, 100, 60000),
+  tellerTimeoutMs: integerSetting('SCRUPLE_TELLER_TIMEOUT_MS', 120000, 1000, 600000),
+};
+const GRAINS_PER_SCRUPLE = 100000000;
+const SCRUPLE_DUST_GRAINS = 5000;
+
+if (SCRUPLE_ENABLED) {
+  if (REALMONEY_ENABLED) {
+    console.error('FATAL: SCRUPLE_ENABLED and REALMONEY_ENABLED cannot both be true. The site keeps one real-money ledger at a time.');
+    process.exit(1);
+  }
+  const required = {
+    SCRUPLE_COOKIE_FILE: SCRUPLE.cookieFile,
+    SCRUPLE_WALLET_PATH: SCRUPLE.walletPath,
+    SCRUPLE_TELLER_PATH: SCRUPLE.tellerPath,
+  };
+  const missing = Object.entries(required).filter(([, v]) => !v).map(([k]) => k);
+  if (missing.length) {
+    console.error(`FATAL: SCRUPLE_ENABLED=true but missing Scruple config: ${missing.join(', ')}.`);
+    process.exit(1);
+  }
+  if (!['mainnet', 'testnet', 'devnet'].includes(SCRUPLE.network)) {
+    console.error('FATAL: SCRUPLE_NETWORK must be mainnet, testnet or devnet.');
+    process.exit(1);
+  }
+  // Both limits are optional: 0 (or unset) means none. Players may then hold
+  // and withdraw any amount. If both are set, a full balance must fit in one withdrawal.
+  if (SCRUPLE.hotWalletCapGrains > 0 && SCRUPLE.maxWithdrawalGrains > 0 && SCRUPLE.maxWithdrawalGrains < SCRUPLE.hotWalletCapGrains) {
+    console.error('FATAL: SCRUPLE_MAX_WITHDRAWAL_GRAINS must cover SCRUPLE_HOT_WALLET_CAP_GRAINS so a full balance can always exit.');
+    process.exit(1);
+  }
+  if (SCRUPLE.minWithdrawalGrains - SCRUPLE.withdrawalFeeGrains < SCRUPLE_DUST_GRAINS) {
+    console.error('FATAL: SCRUPLE_MIN_WITHDRAWAL_GRAINS minus SCRUPLE_WITHDRAWAL_FEE_GRAINS must be at least 5000 grains (the network dust floor).');
+    process.exit(1);
+  }
+  if (!process.env.CORS_ORIGIN || process.env.CORS_ORIGIN === '*') {
+    console.error('FATAL: real-money mode requires an explicit CORS_ORIGIN.');
+    process.exit(1);
+  }
+}
+
 // Startup guard: a real-money node must have its Lightning wiring + exposure caps
 // configured. This NEVER trips on the default play-money deploy (REALMONEY_ENABLED unset).
 if (REALMONEY_ENABLED) {
@@ -81,9 +168,22 @@ module.exports = {
   WITHDRAWALS_ENABLED,
   DEPOSITS_ENABLED: process.env.DEPOSITS_ENABLED !== 'false',
   LIGHTNING,
-  // True only when the master switch is on AND this table is flagged for real money.
+  SCRUPLE_ENABLED,
+  SCRUPLE,
+  GRAINS_PER_SCRUPLE,
+  SCRUPLE_DUST_GRAINS,
+  // The one currency this process holds real money in: 'grains' (Scruple),
+  // 'sats' (Lightning) or null (every table is play money).
+  MONEY_CURRENCY: SCRUPLE_ENABLED ? 'grains' : REALMONEY_ENABLED ? 'sats' : null,
+  tableCurrency(tableId) {
+    return (typeof tableId === 'string' && Object.hasOwn(this.TABLE_CONFIGS, tableId) && this.TABLE_CONFIGS[tableId].currency) || 'sats';
+  },
+  // True only when this table is flagged for real money AND its currency is the
+  // one whose master switch is on. A sats table on a Scruple site (or the
+  // reverse) is a play-money table.
   isRealMoney(tableId) {
-    return REALMONEY_ENABLED && typeof tableId === 'string' && Object.hasOwn(this.TABLE_CONFIGS, tableId) && !!this.TABLE_CONFIGS[tableId].realMoney;
+    return !!this.MONEY_CURRENCY && typeof tableId === 'string' && Object.hasOwn(this.TABLE_CONFIGS, tableId)
+      && !!this.TABLE_CONFIGS[tableId].realMoney && this.tableCurrency(tableId) === this.MONEY_CURRENCY;
   },
   PORT: process.env.PORT || 3001,
   CORS_ORIGIN: process.env.CORS_ORIGIN || '*',
@@ -101,10 +201,22 @@ module.exports = {
     station100: {
       id: 'station100', route: '/station100', name: 'Station 100', emoji: '',
       smallBlind: 50, bigBlind: 100, minBuyin: 5000, maxBuyin: 10000,
-      mode: 'open', minPlayersToStart: 2, realMoney: true,
+      mode: 'open', minPlayersToStart: 2, realMoney: true, currency: 'sats',
+    },
+    // Scruple tables ("silos"): every amount is in grains (100,000,000 grains =
+    // 1 XSL). The number in the name is the big blind.
+    silo1000: {
+      id: 'silo1000', route: '/silo1000', name: 'Silo 1000', emoji: '',
+      smallBlind: 500, bigBlind: 1000, minBuyin: 20000, maxBuyin: 100000,
+      mode: 'open', minPlayersToStart: 2, realMoney: true, currency: 'grains',
     },
   }),
-  DEFAULT_TABLE: 'station100',
+  DEFAULT_TABLE: SCRUPLE_ENABLED ? 'silo1000' : 'station100',
+  // The rake a table takes. Only a table playing for real Scruple is raked.
+  tableRake(tableId) {
+    return this.SCRUPLE_ENABLED && this.isRealMoney(tableId)
+      ? { bps: this.SCRUPLE.rakeBps, cap: this.SCRUPLE.rakeCapGrains } : { bps: 0, cap: 0 };
+  },
 
   // Anti-rathole
   RATHOLE_WINDOW_MS: 2 * 60 * 60 * 1000, // 2 hours

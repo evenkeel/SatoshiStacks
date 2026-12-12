@@ -86,6 +86,8 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
       minBuyin: tableConfig.minBuyin,
       maxBuyin: tableConfig.maxBuyin,
       realMoney: config.isRealMoney(tableId),
+      rakeBps: config.tableRake(tableId).bps,
+      rakeCap: config.tableRake(tableId).cap,
     });
 
     wireGame(tableId, game);
@@ -182,12 +184,6 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
 
     game.onBadgeCheck = (userId, stats) => {
       nostr.checkAndAwardBadges(userId, stats, { userSockets, io, games, broadcastGameState });
-    };
-
-    game.onPublishHandHistory = (text, handId, tableId, playerPubkeys) => {
-      nostr.publishHandHistory(text, handId, tableId, playerPubkeys).catch(e => {
-        console.error(`[Nostr] Failed to publish hand history: ${e.message}`);
-      });
     };
 
   }
@@ -737,7 +733,7 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
       // Real-money: a "rebuy" would mint free chips. Adding chips must be a new
       // paid deposit. (The engine also refuses, but reject early with a clear msg.)
       if (config.isRealMoney(tableId)) {
-        socket.emit('error', { message: 'Buy in with sats to add chips on this table.' });
+        socket.emit('error', { message: `Buy in with ${config.tableCurrency(tableId) === 'grains' ? 'Scruple' : 'sats'} from your account to add chips on this table.` });
         return;
       }
 
@@ -807,6 +803,12 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
         db.logAction(userId, clientAddress(socket), 'account-deposit-request');
         const payments = getPayments();
         if (!payments) throw new Error('Account wallet is temporarily unavailable');
+        if (payments.rail === 'scruple') {
+          // Scruple deposits need no invoice: each player has one permanent address.
+          const details = await payments.getDepositAddress({ userId });
+          socket.emit('deposit-address', { ...details, userId, tableId });
+          return;
+        }
         const invoice = await payments.createDepositInvoice({ userId, tableId: db.ACCOUNT, amountSats });
         socket.emit('buyin-invoice', { ...invoice, userId, tableId });
       } catch (error) { socket.emit('error', { message: error.message }); }
@@ -834,7 +836,7 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
       } catch (error) { socket.emit('error', { message: error.message }); }
     });
 
-    socket.on('cashout-request', async ({ tableId, sessionToken, bolt11 }) => {
+    socket.on('cashout-request', async ({ tableId, sessionToken, bolt11, address, amount, requestId }) => {
       try {
         if (!config.isRealMoney(tableId)) throw new Error('Real-money accounts are unavailable in demo mode');
         const player = sessionToken && db.getPlayerBySession(sessionToken);
@@ -846,8 +848,11 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
         db.logAction(userId, clientAddress(socket), 'cashout-request');
         const payments = getPayments();
         if (!payments) throw new Error('Account wallet is temporarily unavailable');
-        const result = await payments.requestWithdrawal({ userId: player.pubkey_hex, tableId: db.ACCOUNT, bolt11,
-          onReserved: summary => socket.emit('cashout-pending', summary) });
+        const result = payments.rail === 'scruple'
+          ? await payments.requestWithdrawal({ userId, address, amount, requestId,
+            onReserved: summary => socket.emit('cashout-pending', summary) })
+          : await payments.requestWithdrawal({ userId: player.pubkey_hex, tableId: db.ACCOUNT, bolt11,
+            onReserved: summary => socket.emit('cashout-pending', summary) });
         socket.emit('cashout-result', result);
       } catch (error) { socket.emit('error', { message: error.message }); }
     });
@@ -857,7 +862,7 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
       if (!player || !config.TABLE_CONFIGS[tableId]) return;
       try {
         socket.emit('wallet-state', accountState({ db, config, games,
-          payments: getPayments(), userId: player.pubkey_hex, tableId,
+          payments: getPayments(), accountPayments: getAccountPayments(), userId: player.pubkey_hex, tableId,
           watchOnly: socket.data.watchOnly }));
       } catch (error) { socket.emit('error', { message: error.message }); }
     });
@@ -960,7 +965,13 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
     if (config.TABLE_CONFIGS[tableId]) broadcastGameState(tableId);
   }
 
-  return { accountDepositConfirmed, refundToPlayer, wireGame };
+  // A Scruple withdrawal moved on (sent, confirmed): refresh that player's wallet view.
+  function withdrawalUpdated(userId, status) {
+    const socketId = findSocketId(userId);
+    if (socketId) io.to(socketId).emit('cashout-update', status);
+  }
+
+  return { accountDepositConfirmed, refundToPlayer, withdrawalUpdated, wireGame };
 }
 
 module.exports = { setup };
