@@ -132,3 +132,19 @@ test('hand summaries use the table currency when one is given', () => {
   assert.equal(context.summarizeHandResult('Seat 3: June (button) collected (1500)', grains), 'June won 1,500\u00a0gr — everyone else folded.');
   assert.equal(context.summarizeHandResult('Seat 3: June (button) collected (1500)'), 'June won ₿ 1,500 chips — everyone else folded.');
 });
+
+test('the tab title strikes out exactly "Satoshi" on Apple fonts and on everyone else\'s', () => {
+  const source = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+  const code = source.slice(source.indexOf('function struckOldName('), source.indexOf('const APPLE_FONT'));
+  const context = vm.createContext({});
+  vm.runInContext(code, context);
+  const plain = text => text.replace(/[\u0335\u0336\u00a0]/g, '');
+  const standard = context.struckOldName(false), apple = context.struckOldName(true);
+  assert.equal(plain(standard), 'Satoshi');
+  assert.equal(plain(apple), 'Satoshi');
+  // Standard: a long stroke after every letter.
+  assert.equal(standard, 'S\u0336a\u0336t\u0336o\u0336s\u0336h\u0336i\u0336');
+  // Apple: short strokes shifted one place left, so none trails past the "i".
+  assert.equal(apple, '\u00a0\u0335S\u0335a\u0335t\u0335o\u0335s\u0335h\u0335i');
+  assert.ok(!apple.endsWith('\u0335'));
+});
