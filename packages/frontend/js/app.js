@@ -34,18 +34,8 @@ let accountCurrency = tableCurrency;
 // server adds this class to the page; see server.js).
 const SCRUPLE_BRAND = document.body.classList.contains('brand-scruple');
 const SITE_NAME_HTML = SCRUPLE_BRAND ? '<s class="brand-old">Satoshi</s><span class="brand-new">Scruple</span>Stacks' : 'SatoshiStacks';
-// A tab title is plain text, so "Satoshi" is struck out with combining stroke
-// characters. Fonts disagree about where those go. Most draw the stroke on the
-// letter it follows. Apple's system font draws it centred on the letter's right
-// edge, which crosses out the wrong letters, so there the short stroke is used
-// and moved one place to the left (starting on a no-break space before the S).
-function struckOldName(apple) {
-  const letters = [...'Satoshi'];
-  if (!apple) return letters.map(letter => letter + '\u0336').join('');
-  return '\u00a0\u0335' + letters.slice(0, -1).map(letter => letter + '\u0335').join('') + letters.at(-1);
-}
-const APPLE_FONT = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
-const SITE_TITLE = SCRUPLE_BRAND ? `${struckOldName(APPLE_FONT)} Scruple Stacks` : 'Satoshi Stacks';
+// The browser tab keeps the original name on every site: no crossing out there.
+const SITE_TITLE = 'Satoshi Stacks';
 function fmtAccount(n) { return window.StacksAmounts.format(n, accountCurrency); }
 function setAccountCurrency(currency) { if (currency === 'sats' || currency === 'grains') accountCurrency = currency; }
 

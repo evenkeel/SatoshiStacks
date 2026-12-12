@@ -139,6 +139,18 @@ The branch was merged to `main` as pull request #5 (merge commit `557f790`)
 after its check passed on `1e40531`. `main` and the running release have
 identical files.
 
+An eighth release followed at 23:35:14 UTC: commit `70c3e0d` (branch
+`original-tab-icon`) in `/opt/satoshistacks-releases/70c3e0d`, backup
+`/var/backups/satoshistacks/release-20261212T233514Z`, 470 tests passed on the
+server first. It is the running release; its rollback returns to `1e40531`.
+The browser tab shows the original icon and "Silo 1000 – Satoshi Stacks"
+again, with no crossing out; the logo on the page, the sign on the felt and
+the account screens keep the crossed-out branding. Checked on the live page.
+
+The owner's float of 500,000 grains arrived at the hot wallet's own address in
+block 2,452 (the first real coins on the site). The admin view counts it as
+spare, with nothing owed to players, before and after the eighth release.
+
 ## What changed for players
 
 - The home page goes to **Silo 1000**, a 500/1,000-grain table with a 20,000 to
@@ -214,7 +226,7 @@ then `cp -p /var/backups/satoshistacks/release-20261212T201538Z/nginx-satoshista
 
 ## Still open
 
-- The hot wallet has no float and no deposits yet.
+- No player deposit or withdrawal has been made with real coins yet.
 - No alert channel is configured.
 - The nightly backup copies the database but not the wallet file. The 24 words
   recover the coins; the file also holds which payments were already signed.

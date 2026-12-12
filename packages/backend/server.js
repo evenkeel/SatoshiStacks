@@ -144,16 +144,14 @@ app.use(express.json({ limit: '16kb' }));
 const TABLE_ROUTES = Object.values(config.TABLE_CONFIGS).map(t => t.route);
 // On a Scruple site the page is served with the old name crossed out: the
 // slashed logo and a body class the stylesheet and script key off. The file on
-// disk, and the page in Lightning or play-money mode, stay as they were.
+// disk, and the page in Lightning or play-money mode, stay as they were. The
+// browser tab is left alone: its icon and title stay the original Satoshi Stacks.
 const scruplePage = config.SCRUPLE_ENABLED ? fs.readFileSync(path.join(frontendDir, 'index.html'), 'utf8')
   .replace('<body class="poker-app">', '<body class="poker-app brand-scruple">')
   .replaceAll('/img/table-wordmark.svg?v=7', '/img/scruple-wordmark.svg?v=1')
-  .replaceAll('/img/brand-icon.svg?v=2', '/img/scruple-icon.svg?v=1')
   .replaceAll('alt="Satoshi Stacks"', 'alt="Scruple Stacks, formerly Satoshi Stacks"')
   .replace('aria-label="Satoshi Stacks home"', 'aria-label="Scruple Stacks home"')
-  .replace('aria-label="Satoshi Stacks table artwork"', 'aria-label="Scruple Stacks table artwork"')
-  .replace('content="SatoshiStacks"', 'content="Scruple Stacks"')
-  .replace('<title>Satoshi Stacks</title>', '<title>Scruple Stacks</title>') : null;
+  .replace('aria-label="Satoshi Stacks table artwork"', 'aria-label="Scruple Stacks table artwork"') : null;
 TABLE_ROUTES.forEach(route => {
   app.get(route, (req, res) => {
     if (scruplePage) return res.type('html').send(scruplePage);
