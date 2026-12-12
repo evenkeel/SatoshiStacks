@@ -22,8 +22,11 @@
 
 | URL                                | Serves                          |
 |------------------------------------|---------------------------------|
-| `satoshistacks.com/`               | Coming Soon landing page        |
-| `satoshistacks.com/station100`      | Poker table (effective demo/real-sats mode)    |
+| `satoshistacks.com/`               | Redirects to `/silo1000` (since 2026-12-12) |
+| `satoshistacks.com/silo1000`        | Scruple table, real grains (see scruple-runbook.md) |
+| `satoshistacks.com/station100`      | Original table, play money while the site runs on Scruple |
+| `satoshistacks.com/admin`           | Operator dashboard (admin token) |
+| any other path                     | Coming Soon landing page (file unchanged) |
 | `satoshistacks.com/api/*`          | Backend API                     |
 | `satoshistacks.com/socket.io/*`    | WebSocket connections           |
 | `satoshistacks.com/health`         | Health check endpoint           |

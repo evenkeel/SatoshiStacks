@@ -1,7 +1,10 @@
 /* Themes own presentation only. No game state, socket, card, or seat mutations. */
 (() => {
   'use strict';
-  const assets = { felt: '/img/table-felt.svg?v=2', rail: '/img/table-rail.svg?v=2', logo: '/img/table-wordmark.svg?v=7' };
+  // On a Scruple site the sign on the felt is the crossed-out one (the server
+  // marks the page; see server.js).
+  const logo = document.body.classList?.contains('brand-scruple') ? '/img/scruple-wordmark.svg?v=1' : '/img/table-wordmark.svg?v=7';
+  const assets = { felt: '/img/table-felt.svg?v=2', rail: '/img/table-rail.svg?v=2', logo };
   // Register approved local assets here. Every theme uses the same table bounds.
   const themes = {
     bunker: { ...assets, name: 'Neon clubhouse', room: 'radial-gradient(ellipse 62% 54% at 50% 44%, #2f3f8a99, transparent 72%), radial-gradient(ellipse at 6% 8%, #f2652233, transparent 42%), radial-gradient(ellipse at 94% 10%, #ffc72c1f, transparent 44%), repeating-linear-gradient(45deg, #ffffff06 0 2px, transparent 2px 28px), repeating-linear-gradient(-45deg, #ffffff06 0 2px, transparent 2px 28px), linear-gradient(165deg, #1b2150, #111535 58%, #0b0e24)', accent: '#ffc72c', feltFilter: 'none', railFilter: 'none' },

@@ -34,7 +34,10 @@ let accountCurrency = tableCurrency;
 // server adds this class to the page; see server.js).
 const SCRUPLE_BRAND = document.body.classList.contains('brand-scruple');
 const SITE_NAME_HTML = SCRUPLE_BRAND ? '<s class="brand-old">Satoshi</s><span class="brand-new">Scruple</span>Stacks' : 'SatoshiStacks';
-const SITE_TITLE = SCRUPLE_BRAND ? 'S\u0336a\u0336t\u0336o\u0336s\u0336h\u0336i\u0336 Scruple Stacks' : 'Satoshi Stacks';
+// A tab title is plain text. "Combining stroke" characters looked like a real
+// strikethrough but browsers draw them one letter to the right (crossing out
+// the wrong S), so the title uses the plain-text way of writing a strike.
+const SITE_TITLE = SCRUPLE_BRAND ? '~~Satoshi~~ Scruple Stacks' : 'Satoshi Stacks';
 function fmtAccount(n) { return window.StacksAmounts.format(n, accountCurrency); }
 function setAccountCurrency(currency) { if (currency === 'sats' || currency === 'grains') accountCurrency = currency; }
 

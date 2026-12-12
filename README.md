@@ -2,7 +2,7 @@
 
 Six-seat Texas Hold’em with Nostr sign-in and custodial sats accounts.
 
-Table: [satoshistacks.com/station100](https://satoshistacks.com/station100).
+Live: [satoshistacks.com](https://satoshistacks.com) opens the Scruple table, [Silo 1000](https://satoshistacks.com/silo1000). The original table, [Station 100](https://satoshistacks.com/station100), is open for play money.
 
 ## Scruple table
 

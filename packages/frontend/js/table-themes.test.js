@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const source = fs.readFileSync(require.resolve('./table-themes.js'), 'utf8');
 
-function harness({ saved, storageUnavailable = false } = {}) {
+function harness({ saved, storageUnavailable = false, scruple = false } = {}) {
   const pending = [];
   const properties = {};
   const writes = [];
@@ -14,7 +14,8 @@ function harness({ saved, storageUnavailable = false } = {}) {
   const felt = { src: '/img/table-felt.svg' };
   const rail = { src: '/img/table-rail.svg' };
   const sign = { style: {} };
-  const body = { dataset: {}, style: { setProperty: (key, value) => { properties[key] = value; } } };
+  const body = { dataset: {}, style: { setProperty: (key, value) => { properties[key] = value; } },
+    classList: { contains: name => scruple && name === 'brand-scruple' } };
   vm.runInNewContext(source, {
     document: {
       body,
@@ -32,7 +33,7 @@ function harness({ saved, storageUnavailable = false } = {}) {
     },
     Image: class { set src(value) { this.url = value; pending.push(this); } },
   });
-  return { pending, properties, writes, select, status, body,
+  return { pending, properties, writes, select, status, body, sign,
     choose(value) { select.value = value; select.change(); },
     async load(fail = false) {
       pending.splice(0).forEach(img => fail ? img.onerror() : img.onload());
@@ -82,4 +83,16 @@ test('unavailable storage and unknown saved themes never prevent room selection'
   const stale = harness({ saved: 'deleted-theme' });
   await stale.load();
   assert.equal(stale.body.dataset.roomTheme, 'bunker');
+});
+
+test('the sign on the felt is the crossed-out logo on a Scruple site, and the original everywhere else', async () => {
+  const plain = harness();
+  await plain.load();
+  assert.match(plain.sign.style.backgroundImage, /table-wordmark\.svg/);
+  const scruple = harness({ scruple: true });
+  await scruple.load();
+  assert.match(scruple.sign.style.backgroundImage, /scruple-wordmark\.svg/);
+  scruple.choose('midnight');
+  await scruple.load();
+  assert.match(scruple.sign.style.backgroundImage, /scruple-wordmark\.svg/, 'every room theme keeps it');
 });
