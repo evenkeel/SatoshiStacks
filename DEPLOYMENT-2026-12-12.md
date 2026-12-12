@@ -151,6 +151,16 @@ The owner's float of 500,000 grains arrived at the hot wallet's own address in
 block 2,452 (the first real coins on the site). The admin view counts it as
 spare, with nothing owed to players, before and after the eighth release.
 
+A ninth release followed at 23:52:24 UTC: commit `66af6e1` (branch
+`show-signed-in-account`) in `/opt/satoshistacks-releases/66af6e1`, backup
+`/var/backups/satoshistacks/release-20261212T235224Z`, 472 tests passed on the
+server first. It is the running release; its rollback returns to `70c3e0d`.
+The account panel and the deposit screen now open with "Signed in as": the
+player's Nostr name, site identifier and npub, supplied by the server. Checked
+in a browser on a local Scruple-mode server (both screens), and on the live
+site that the served files match the commit and the wallet still reports the
+float correctly.
+
 ## What changed for players
 
 - The home page goes to **Silo 1000**, a 500/1,000-grain table with a 20,000 to
