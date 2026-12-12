@@ -66,9 +66,9 @@ test('a bad amount from the node is refused rather than trusted', async () => {
 });
 
 test('a transaction is confirmed, waiting, or definitely absent; anything else is unknown', async () => {
-  handler = () => ({ ok: true, result: { status: 'confirmed', confirmations: 3, block_height: 9, fee: 339, raw_hex: 'aabb', outputs: [{ index: 0, addr_hash: ADDR, addr_version: 1, amount: 20000 }] } });
+  handler = () => ({ ok: true, result: { status: 'confirmed', confirmations: 3, block_height: 9, fee: 339, raw_hex: 'aabb', inputs: [{ height: 12, tx_index: 1, out_index: 0, amount: 20339 }], outputs: [{ index: 0, addr_hash: ADDR, addr_version: 1, amount: 20000 }] } });
   assert.deepEqual(await node.getTx(TXID), { status: 'confirmed', confirmations: 3, blockHeight: 9, fee: 339, doubleSpendDetected: false,
-    outputs: [{ index: 0, addrHash: ADDR, addrVersion: 1, amount: 20000 }], rawHex: 'aabb' });
+    outputs: [{ index: 0, addrHash: ADDR, addrVersion: 1, amount: 20000 }], inputs: ['12:1:0'], rawHex: 'aabb' });
   handler = () => ({ ok: true, result: { status: 'mempool', confirmations: 0, block_height: null, fee: 339, double_spend_detected: true, outputs: [] } });
   assert.equal((await node.getTx(TXID)).status, 'mempool');
   assert.equal((await node.getTx(TXID)).doubleSpendDetected, true);

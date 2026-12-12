@@ -26,7 +26,9 @@
       + `<div class="wallet-qr" id="scrupleDepositQR"></div>`
       + `<p class="wallet-address" id="scrupleDepositAddress">${esc(scruple.depositAddress)}</p>`
       + `<button class="wallet-btn" data-action="copy-scruple-address">Copy address</button>`
-      + `<p class="wallet-status">${Number(scruple.instantDepositMaxGrains) > 0
+      + `<p class="wallet-status">${scruple.instantDepositsAll
+          ? `Your deposit is credited within seconds of being sent, and you can play right away. Withdrawing it becomes possible once it has ${confirmations} confirmation${confirmations === 1 ? '' : 's'}, about ${confirmations * 5} minutes.`
+          : Number(scruple.instantDepositMaxGrains) > 0
           ? `Deposits up to ${gr(scruple.instantDepositMaxGrains)} are credited within seconds. Larger ones are credited after ${confirmations} confirmation${confirmations === 1 ? '' : 's'}, about ${confirmations * 5} minutes.`
           : `Your account is credited after ${confirmations} confirmation${confirmations === 1 ? '' : 's'}, about ${confirmations * 5} minutes.`} Smallest deposit: ${gr(scruple.minDepositGrains || 5000)}. 1 XSL is ${gr(100000000)}.</p>`
       + `<p class="wallet-status wallet-custody">Send only Scruple on the ${esc(scruple.network || 'mainnet')} network. Anything else sent to this address is lost.</p>`

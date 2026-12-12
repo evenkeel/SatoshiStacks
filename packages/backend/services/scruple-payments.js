@@ -24,12 +24,20 @@
  * helper as spendable, so a withdrawal cannot consume a deposit before its
  * owner is credited.
  *
- * Instant deposits (optional). A small payment is credited while it is still
+ * Instant deposits (optional). A payment is credited while it is still
  * unconfirmed, once this node has held it in its mempool for a few seconds
  * with no competing transaction. Each one is tracked in xsl_instant_credits
- * until its coin is buried: while it waits in the mempool it counts toward the
- * wallet, and if it ever disappears it stops counting, so the solvency check
- * sees the hole. The total that may be outstanding this way is capped.
+ * until its coin is buried. Three things keep that honest:
+ *   - A sender may bump the fee of a waiting payment, which gives it a new
+ *     transaction id. The replacement spends the same coins, so it is
+ *     recognised as the SAME deposit and never credited a second time.
+ *   - A payment that is gone for good (its coins were spent by something else
+ *     in a block) is reversed when the credit is still in the account;
+ *     otherwise it stops counting toward the wallet and the solvency check
+ *     sees the hole.
+ *   - Withdrawals are signed only when CONFIRMED coins cover everything owed.
+ *     Money that has not arrived yet can be played with, but nobody is paid
+ *     out against it: only the operator's own float can ever be at risk.
  */
 const crypto = require('crypto');
 const { createTableTransfers } = require('./table-transfers');
@@ -194,26 +202,26 @@ function createScruplePayments(deps) {
 
   // What each waiting transaction pays, remembered while it stays in the
   // mempool (a transaction's outputs never change).
-  let mempoolCache = new Map(); // txid -> [{ index, addrHash, addrVersion, amount }]
+  let mempoolCache = new Map(); // txid -> { outputs: [{ index, addrHash, addrVersion, amount }], inputs: [coin ids] }
   async function mempoolView(ids) {
     const next = new Map();
     let lookups = 0;
     for (const txid of ids) {
-      let outputs = mempoolCache.get(txid);
-      if (!outputs) {
+      let entry = mempoolCache.get(txid);
+      if (!entry) {
         if (lookups++ >= MEMPOOL_LOOKUPS_PER_PASS) continue; // the rest on the next pass
         let tx;
         try { tx = await node.getTx(txid); } catch (_) { continue; }
         if (tx.status !== 'mempool') continue; // confirmed or dropped since the list was read
-        outputs = tx.outputs;
+        entry = { outputs: tx.outputs || [], inputs: tx.inputs || [] };
       }
-      next.set(txid, outputs);
+      next.set(txid, entry);
     }
     mempoolCache = next;
     const view = new Map();
-    for (const [txid, outputs] of next) {
-      for (const o of outputs) {
-        view.set(`${txid}:${o.index}`, { key: `${txid}:${o.index}`, txid, outIndex: o.index, addrHash: o.addrHash, addrVersion: o.addrVersion, amount: o.amount });
+    for (const [txid, entry] of next) {
+      for (const o of entry.outputs) {
+        view.set(`${txid}:${o.index}`, { key: `${txid}:${o.index}`, txid, outIndex: o.index, addrHash: o.addrHash, addrVersion: o.addrVersion, amount: o.amount, inputs: entry.inputs });
       }
     }
     return view;
@@ -318,16 +326,96 @@ function createScruplePayments(deps) {
   // May a payment of this size be credited before it confirms? Not while
   // payments are paused, not above the per-deposit limit, not when it would
   // take the unburied total over its cap, and not while an earlier one is missing.
+  // The most that may be credited early and not yet buried, and the most in
+  // one deposit. Left unset, both are the hot-wallet cap: any deposit the site
+  // would accept at all is credited on arrival.
+  const instantExposureCap = () => S().instantExposureCapGrains || S().hotWalletCapGrains;
+  const instantDepositMax = () => S().instantDepositMaxGrains || instantExposureCap();
   function instantEligible(amount) {
     if (!S().instantDeposits || breaker.tripped || !depositsEnabled()) return false;
-    if (amount > S().instantDepositMaxGrains) return false;
+    if (amount > instantDepositMax()) return false;
     if (instantMissing() > 0) return false;
-    return instantExposure() + amount <= S().instantExposureCapGrains;
+    return instantExposure() + amount <= instantExposureCap();
+  }
+
+  const parseInputs = row => { try { const list = JSON.parse(row.inputs_json || '[]'); return Array.isArray(list) ? list : []; } catch (_) { return []; } };
+
+  // Another payment to the same player's address that spends one of the same
+  // coins as an early-credited payment that has vanished: its replacement (a
+  // fee bump keeps every recipient's output, under a new transaction id).
+  async function findSuccessor(row, snapshot) {
+    const spent = new Set(parseInputs(row));
+    if (!spent.size) return null;
+    const address = depositAddressRow(row.user_id);
+    if (!address) return null;
+    const candidates = [...snapshot.mempool.values(), ...snapshot.coins.values()]
+      .filter(c => c.addrHash === address.addr_hash && c.addrVersion === 1 && c.txid !== row.txid && Number.isSafeInteger(c.amount) && c.amount > 0);
+    for (const c of candidates) {
+      const existing = db.getLedgerByHash(c.key, 'deposit');
+      if (existing && !['pending', 'expired'].includes(existing.status)) continue; // already someone's credited deposit
+      let inputs = c.inputs, rawHex = null;
+      if (!inputs || !snapshot.coins.has(c.key)) {
+        // Still waiting: read it again for the copy to keep. In a block: read which coins it spent.
+        let tx;
+        try { tx = await node.getTx(c.txid); } catch (_) { continue; }
+        if (tx.status === 'not_found') continue;
+        inputs = tx.inputs || []; rawHex = tx.rawHex || null;
+      }
+      if (inputs.some(i => spent.has(i))) return { key: c.key, txid: c.txid, amount: c.amount, inputs, rawHex, confirmed: snapshot.coins.has(c.key) };
+    }
+    return null;
+  }
+
+  // Move an early credit from a replaced payment to the payment that replaced
+  // it. The account was credited once already and is not credited again; only
+  // a difference in amount is settled.
+  function supersede(row, next) {
+    const owner = depositAddressRow(row.user_id);
+    let shortfall = 0;
+    sql.transaction(() => {
+      const old = db.getLedgerByHash(row.coin_key, 'deposit');
+      if (old) db.transitionLedgerStatus(old.id, ['credited', 'settled', 'settled_unseated'], 'expired');
+      if (!db.getLedgerByHash(next.key, 'deposit')) {
+        db.createDepositRow({ userId: row.user_id, tableId: db.ACCOUNT, amountSats: next.amount, paymentHash: next.key, bolt11: owner?.address || null, seatIndex: null });
+      }
+      const fresh = db.getLedgerByHash(next.key, 'deposit');
+      if (!db.transitionLedgerStatus(fresh.id, ['pending', 'expired'], 'credited', { settledAt: nowSec() })) throw new Error('replacement deposit is already settled');
+      const difference = next.amount - row.amount;
+      if (difference > 0) db.creditAccount(row.user_id, db.ACCOUNT, 'deposit', difference);
+      else if (difference < 0) {
+        // The replacement pays less than was credited. Take the difference back
+        // if it is still in the account; if not, the books check reports it.
+        if (db.getAccountBalance(row.user_id) >= -difference) db.debitAccount(row.user_id, db.ACCOUNT, 'deposit_reversed', -difference);
+        else shortfall = -difference;
+      }
+      sql.prepare('UPDATE xsl_instant_credits SET coin_key=?, txid=?, amount=?, tx_hex=?, inputs_json=?, missing_since=NULL WHERE coin_key=?')
+        .run(next.key, next.txid, next.amount, next.rawHex, JSON.stringify(next.inputs), row.coin_key);
+    })();
+    console.log(`[Scruple] Deposit ${row.coin_key} was replaced by ${next.key} (same coins spent); the one credit of ${row.amount} grains now follows the replacement.`);
+    if (shortfall) alert(`A Scruple deposit credited on arrival (${row.amount} grains, player ${String(row.user_id).slice(0, 12)}) was replaced by a payment of only ${next.amount} grains, and ${shortfall} grains of the credit had already left the account.`);
+  }
+
+  // An early-credited payment whose coins were spent by something else in a
+  // block can never arrive. If the whole credit is still in the player's
+  // account it is taken back and the matter is closed. If any of it has moved
+  // (to a table, to another player), nothing is taken: the credit stays marked
+  // missing, stops counting toward the wallet, and a person decides.
+  function reverseIfUntouched(row) {
+    return sql.transaction(() => {
+      if (db.getAccountBalance(row.user_id) < row.amount) return false;
+      const old = db.getLedgerByHash(row.coin_key, 'deposit');
+      if (!old || !db.transitionLedgerStatus(old.id, ['credited', 'settled', 'settled_unseated'], 'expired')) return false;
+      db.debitAccount(row.user_id, db.ACCOUNT, 'deposit_reversed', row.amount);
+      sql.prepare('DELETE FROM xsl_instant_credits WHERE coin_key=?').run(row.coin_key);
+      return true;
+    })();
   }
 
   // Follow every deposit that was credited early until its coin is buried, and
   // work out how much of them is still only in the mempool (that part backs
-  // players' balances without being a coin yet). Must run inside `exclusive`.
+  // players' balances without being a coin yet). Runs before the deposit scan,
+  // so a replacement is tied to its original before it could look like a new
+  // deposit. Must run inside `exclusive`.
   async function trackInstantCredits(snapshot) {
     const forget = row => sql.prepare('DELETE FROM xsl_instant_credits WHERE coin_key=?').run(row.coin_key);
     const found = row => { if (row.missing_since) sql.prepare('UPDATE xsl_instant_credits SET missing_since=NULL WHERE coin_key=?').run(row.coin_key); };
@@ -350,8 +438,15 @@ function createScruplePayments(deps) {
         if (spent) forget(row); else { pending += row.amount; found(row); }
         continue;
       }
-      // Nowhere to be found. Nodes drop waiting payments when they restart, so
-      // hand it back to the network before concluding anything.
+      // Not in the mempool and not in a block. First: was it replaced?
+      let next = null;
+      try { next = await findSuccessor(row, snapshot); } catch (_) { next = null; }
+      if (next) {
+        try { supersede(row, next); if (!next.confirmed) pending += next.amount; continue; }
+        catch (error) { alertOnce(`supersede:${row.coin_key}`, `A replaced Scruple deposit could not be re-linked (${error.message}); operator review required.`); }
+      }
+      // Nodes drop waiting payments when they restart, so hand it back to the
+      // network before concluding anything.
       let sent = null;
       if (row.tx_hex) {
         try { sent = await node.submitTx(row.tx_hex); }
@@ -365,6 +460,11 @@ function createScruplePayments(deps) {
         let again = null;
         try { again = await node.getTx(row.txid); } catch (_) { pending += row.amount; continue; }
         if (again.status !== 'not_found') { pending += row.amount; found(row); continue; }
+        // Its coins were spent by another transaction in a block: it is gone for good.
+        if (/already-spent|missing/i.test(String(sent.error)) && reverseIfUntouched(row)) {
+          alert(`A Scruple deposit credited on arrival never arrived (${row.amount} grains, ${row.coin_key}, player ${String(row.user_id).slice(0, 12)}): its coins were spent elsewhere. The credit was still in the account and has been taken back. Nothing was lost.`);
+          continue;
+        }
       }
       if (!row.missing_since) {
         sql.prepare('UPDATE xsl_instant_credits SET missing_since=? WHERE coin_key=?').run(nowSec(), row.coin_key);
@@ -398,14 +498,16 @@ function createScruplePayments(deps) {
       }
       const out = (fresh.outputs || []).find(o => o.index === m.outIndex);
       if (!out || out.addrHash !== m.addrHash || out.addrVersion !== 1 || out.amount !== m.amount || !fresh.rawHex) continue;
+      // Without knowing which coins it spends, a later replacement could not be recognised.
+      if (!Array.isArray(fresh.inputs) || !fresh.inputs.length) continue;
       if (!instantEligible(m.amount)) continue; // the answer may have changed while we asked
       sql.transaction(() => {
         if (!db.getLedgerByHash(m.key, 'deposit')) {
           db.createDepositRow({ userId: owner.user_id, tableId: db.ACCOUNT, amountSats: m.amount,
             paymentHash: m.key, bolt11: owner.address, seatIndex: null });
         }
-        sql.prepare('INSERT OR IGNORE INTO xsl_instant_credits(coin_key,txid,user_id,amount,tx_hex,credited_at) VALUES(?,?,?,?,?,?)')
-          .run(m.key, m.txid, owner.user_id, m.amount, fresh.rawHex, nowSec());
+        sql.prepare('INSERT OR IGNORE INTO xsl_instant_credits(coin_key,txid,user_id,amount,tx_hex,credited_at,inputs_json) VALUES(?,?,?,?,?,?,?)')
+          .run(m.key, m.txid, owner.user_id, m.amount, fresh.rawHex, nowSec(), JSON.stringify(fresh.inputs || []));
       })();
       const res = creditDeposit(m.key, m.amount);
       if (res.row) observe(res.row, 'deposit_instant');
@@ -417,8 +519,8 @@ function createScruplePayments(deps) {
   // early-credited ones. Must run inside `exclusive`.
   async function refresh() {
     const snapshot = await takeSnapshot();
-    scanDeposits(snapshot);
     await trackInstantCredits(snapshot);
+    scanDeposits(snapshot);
     await creditInstantDeposits(snapshot);
     return snapshot;
   }
@@ -555,13 +657,17 @@ function createScruplePayments(deps) {
     catch (_) { /* a notification must never affect the payment */ }
   }
 
-  // Nothing new is signed unless, on this very view of the chain, the wallet
-  // covers what is owed and the books balance. (The breaker needs a second
-  // look before it trips; signing does not get the benefit of that doubt.)
+  // Nothing new is signed unless, on this very view of the chain, CONFIRMED
+  // coins cover what is owed and the books balance. Deposits credited early
+  // that are still unconfirmed are owed to players but are not coins yet, so
+  // they hold withdrawals back until they confirm, unless the operator's float
+  // already covers them. Nobody is ever paid out against money that has not
+  // arrived. (The breaker needs a second look before it trips; signing does
+  // not get the benefit of that doubt.)
   function signingAllowed(snapshot) {
     if (breaker.tripped) return false;
     const solvency = solvencyReport(snapshot);
-    if (solvency.wallet < solvency.owed) return false;
+    if (walletView(snapshot).total < solvency.owed) return false;
     try { const books = booksReport(); return Math.max(books.differenceSats, books.unbackedAccountSats, 0) === 0; }
     catch (_) { return false; }
   }

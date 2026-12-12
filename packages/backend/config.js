@@ -69,8 +69,10 @@ const SCRUPLE = {
   // putting a conflicting payment straight into a block. The two limits below
   // bound what that could ever cost: one deposit, and all unburied ones together.
   instantDeposits: process.env.SCRUPLE_INSTANT_DEPOSITS !== 'false',
-  instantDepositMaxGrains: integerSetting('SCRUPLE_INSTANT_DEPOSIT_MAX_GRAINS', 200000, 0),
-  instantExposureCapGrains: integerSetting('SCRUPLE_INSTANT_EXPOSURE_CAP_GRAINS', 1000000, 0),
+  // 0 = no limit of its own: any one deposit may be credited early as long as
+  // the total stays under the exposure cap, and that cap is the hot-wallet cap.
+  instantDepositMaxGrains: integerSetting('SCRUPLE_INSTANT_DEPOSIT_MAX_GRAINS', 0, 0),
+  instantExposureCapGrains: integerSetting('SCRUPLE_INSTANT_EXPOSURE_CAP_GRAINS', 0, 0),
   instantDelayMs: integerSetting('SCRUPLE_INSTANT_DELAY_MS', 10000, 0, 600000),
   // Blocks after which a withdrawal is final. Until then it is re-sent if the network drops it.
   withdrawalConfirmations: integerSetting('SCRUPLE_WITHDRAWAL_CONFIRMATIONS', 2, 1, 1000),

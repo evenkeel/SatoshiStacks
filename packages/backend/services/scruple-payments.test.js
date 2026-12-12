@@ -45,7 +45,7 @@ function world() {
     keys: [], locked: new Set(), refs: new Map(),
     prepares: [], submits: [],
     failPrepare: null, crashAfterSign: false, submitMode: null, seq: 1,
-    doubleSpent: new Set(), flagged: new Set(), gone: new Set(),
+    flagged: new Set(), byId: new Map(), chainSpent: new Set(),
   };
   w.fund = (addrHash, amount, { confirmations = 1, mature = true, addrVersion = 1 } = {}) => {
     const txid = sha(`funding-${w.seq++}`);
@@ -56,20 +56,32 @@ function world() {
     return key;
   };
   // An outside wallet pays an address: the payment waits in the mempool.
-  w.pay = (addrHash, amount, { addrVersion = 1 } = {}) => {
+  // `ext` are the outside coins the payment spends, as the chain names them.
+  w.pay = (addrHash, amount, { addrVersion = 1, ext } = {}) => {
     const txid = sha(`payment-in-${w.seq++}`);
-    const tx = { txid, hex: `bb${txid}`, fee: 340, inputs: [], outputs: [{ addrHash, addrVersion, amount }] };
-    w.mempool.set(txid, tx); w.txs.set(tx.hex, tx);
+    const tx = { txid, hex: `bb${txid}`, fee: 340, inputs: [], ext: ext || [`${w.height}:${w.seq}:0`], outputs: [{ addrHash, addrVersion, amount }] };
+    w.mempool.set(txid, tx); w.txs.set(tx.hex, tx); w.byId.set(txid, tx);
+    return `${txid}:0`;
+  };
+  // The sender bumps the fee: a new transaction spending the same coins replaces
+  // the old one in every mempool. The recipient's output is kept (or raised).
+  w.bump = (key, { amount } = {}) => {
+    const old = w.byId.get(key.split(':')[0]);
+    w.mempool.delete(old.txid);
+    const txid = sha(`bump-${w.seq++}`);
+    const tx = { txid, hex: `bb${txid}`, fee: old.fee + 340, inputs: [], ext: [...old.ext], outputs: [{ ...old.outputs[0], amount: amount ?? old.outputs[0].amount }] };
+    w.mempool.set(txid, tx); w.txs.set(tx.hex, tx); w.byId.set(txid, tx);
     return `${txid}:0`;
   };
   // The node restarts and forgets everything that was waiting.
   w.forgetMempool = () => { w.mempool.clear(); };
   // A miner puts a conflicting payment in a block: this one can never confirm.
-  w.doubleSpend = (key) => { const txid = key.split(':')[0]; w.mempool.delete(txid); w.doubleSpent.add(txid); w.height++; };
+  w.doubleSpend = (key) => { const tx = w.byId.get(key.split(':')[0]); w.mempool.delete(tx.txid); tx.ext.forEach(e => w.chainSpent.add(e)); w.height++; };
   w.mine = (blocks = 1) => {
     for (let i = 0; i < blocks; i++) {
       w.height++;
       for (const tx of w.mempool.values()) {
+        (tx.ext || []).forEach(e => w.chainSpent.add(e));
         for (const key of tx.inputs) { w.coins.delete(key); w.locked.delete(key); }
         tx.outputs.forEach((o, index) => w.coins.set(`${tx.txid}:${index}`,
           { key: `${tx.txid}:${index}`, txid: tx.txid, outIndex: index, height: w.height, txIndex: 1, addrHash: o.addrHash, addrVersion: o.addrVersion ?? 1, amount: o.amount, mature: true, coinbase: false }));
@@ -102,11 +114,13 @@ function world() {
       if (w.nodeDown) throw new Error('connect ECONNREFUSED');
       if (w.confirmed.has(txid)) {
         const height = w.confirmed.get(txid);
-        return { status: 'confirmed', confirmations: w.height - height + 1, blockHeight: height, fee: null, doubleSpendDetected: false };
+        const known = w.byId.get(txid);
+        return { status: 'confirmed', confirmations: w.height - height + 1, blockHeight: height, fee: null, doubleSpendDetected: false,
+          inputs: known?.ext || [], outputs: (known?.outputs || []).map((o, index) => ({ index, addrHash: o.addrHash, addrVersion: o.addrVersion ?? 1, amount: o.amount })) };
       }
       if (w.mempool.has(txid)) {
         const tx = w.mempool.get(txid);
-        return { status: 'mempool', confirmations: 0, blockHeight: null, fee: null, doubleSpendDetected: w.flagged.has(txid), rawHex: tx.hex,
+        return { status: 'mempool', confirmations: 0, blockHeight: null, fee: null, doubleSpendDetected: w.flagged.has(txid), rawHex: tx.hex, inputs: tx.ext || [],
           outputs: tx.outputs.map((o, index) => ({ index, addrHash: o.addrHash, addrVersion: o.addrVersion ?? 1, amount: o.amount })) };
       }
       return { status: 'not_found' };
@@ -120,8 +134,11 @@ function world() {
       if (w.submitMode === 'transport') throw new Error('socket hang up');
       if (w.submitMode) return { accepted: false, error: w.submitMode };
       const tx = w.txs.get(hex);
-      if (w.doubleSpent.has(tx.txid)) return { accepted: false, error: 'invalid tx: missing or already-spent UTXO' };
       if (w.confirmed.has(tx.txid)) return { accepted: false, error: 'invalid tx: missing or already-spent UTXO' };
+      if (tx.ext) {
+        if (tx.ext.some(e => w.chainSpent.has(e))) return { accepted: false, error: 'invalid tx: missing or already-spent UTXO' };
+        if ([...w.mempool.values()].some(m => m.txid !== tx.txid && m.ext && m.ext.some(e => tx.ext.includes(e)))) return { accepted: false, error: 'invalid tx: double-spend conflict in mempool' };
+      }
       w.mempool.set(tx.txid, tx);
       return { accepted: true, txid: tx.txid };
     },
@@ -844,7 +861,7 @@ test('a node restart that forgets the mempool does not look like theft: the paym
   assert.equal(ctx.payments.breakerState().tripped, false);
 });
 
-test('an instant deposit that a miner double-spends is noticed, stops further instant credits and pauses payments', async () => {
+test('an instant deposit that a miner double-spends is taken back when the credit is still in the account', async () => {
   const ctx = setup({ scruple: INSTANT });
   const a = await ctx.payments.getDepositAddress({ userId: 'mallory' });
   const b = await ctx.payments.getDepositAddress({ userId: 'bob' });
@@ -852,10 +869,36 @@ test('an instant deposit that a miner double-spends is noticed, stops further in
   await ctx.payments.maintain(); ctx.tick(11000); await ctx.payments.maintain();
   assert.equal(db.getAccountBalance('mallory'), 100000);
 
+  ctx.w.doubleSpend(key); // the coins went elsewhere, in a block
+  let status = await ctx.payments.maintain();
+  assert.equal(db.getAccountBalance('mallory'), 0, 'the credit for a payment that never arrived is reversed');
+  assert.equal(db.getLedgerByHash(key, 'deposit').status, 'expired');
+  assert.deepEqual([status.ok, status.instantMissing, status.instantExposureGrains, status.owedGrains], [true, 0, 0, 0]);
+  assert.ok(ctx.alerts.some(m => /never arrived.*taken back/.test(m)));
+  await ctx.payments.maintain();
+  assert.equal(ctx.payments.breakerState().tripped, false, 'nothing was lost, so nothing pauses');
+  const books = ctx.payments.booksReport();
+  assert.deepEqual([books.received, books.owed, books.differenceSats, books.accounts.length], [0, 0, 0, 0]);
+  // Instant deposits carry on for everyone else.
+  ctx.w.pay(sha(b.address), 50000);
+  await ctx.payments.maintain(); ctx.tick(11000); await ctx.payments.maintain();
+  assert.equal(db.getAccountBalance('bob'), 50000);
+});
+
+test('an instant deposit that is double-spent after its chips have moved is a loss: flagged, and payments pause', async () => {
+  const ctx = setup({ scruple: INSTANT });
+  const a = await ctx.payments.getDepositAddress({ userId: 'mallory' });
+  const b = await ctx.payments.getDepositAddress({ userId: 'bob' });
+  const key = ctx.w.pay(sha(a.address), 100000);
+  await ctx.payments.maintain(); ctx.tick(11000); await ctx.payments.maintain();
+  ctx.payments.buyInFromAccount({ userId: 'mallory', tableId: 'silo1000', amountSats: 100000 }); // the chips are at the table now
+  if (ctx.game.handStartTimeout) { clearTimeout(ctx.game.handStartTimeout); ctx.game.handStartTimeout = null; }
+
   ctx.w.doubleSpend(key);
   let status = await ctx.payments.maintain();
   assert.equal(status.ok, false, 'the wallet no longer covers what is owed');
   assert.equal(status.instantMissing, 1);
+  assert.equal(db.getAccountBalance('mallory'), 0, 'nothing is taken from a table or from other money');
   assert.ok(ctx.alerts.some(m => /credited on arrival has disappeared/.test(m)));
   assert.equal(ctx.payments.breakerState().tripped, false);
   status = await ctx.payments.maintain();
@@ -912,4 +955,149 @@ test('rake taken from a pot is the house\'s: the books balance and the wallet sh
   ctx.game.players.find(p => p && p.userId === 'bob').stack += 500;
   await ctx.payments.maintain(); await ctx.payments.maintain();
   assert.equal(ctx.payments.breakerState().tripped, true);
+});
+
+// ============================== every deposit instant ======================
+
+// Production defaults: no per-deposit limit; the only bound is the hot-wallet cap.
+const ALL_INSTANT = { instantDeposits: true, instantDepositMaxGrains: 0, instantExposureCapGrains: 0, instantDelayMs: 10000 };
+
+test('with the default limits a large deposit is credited on arrival; only the hot-wallet cap bounds it', async () => {
+  const ctx = setup({ scruple: ALL_INSTANT }); // hot-wallet cap 10,000,000
+  const a = await ctx.payments.getDepositAddress({ userId: 'alice' });
+  const b = await ctx.payments.getDepositAddress({ userId: 'bob' });
+  ctx.w.pay(sha(a.address), 6000000);
+  await ctx.payments.maintain(); ctx.tick(11000); await ctx.payments.maintain();
+  assert.equal(db.getAccountBalance('alice'), 6000000);
+  // A second one that would take the unburied total past the cap waits for confirmations.
+  ctx.w.pay(sha(b.address), 5000000);
+  await ctx.payments.maintain(); ctx.tick(11000); await ctx.payments.maintain();
+  assert.equal(db.getAccountBalance('bob'), 0);
+  ctx.w.mine(2); await ctx.payments.maintain();
+  assert.equal(db.getAccountBalance('bob'), 5000000);
+  assert.equal(ctx.payments.breakerState().tripped, false);
+});
+
+test('a fee-bumped deposit is the same deposit: credited once, whatever its transaction id becomes', async () => {
+  const ctx = setup({ scruple: ALL_INSTANT });
+  const { address } = await ctx.payments.getDepositAddress({ userId: 'alice' });
+  const first = ctx.w.pay(sha(address), 100000);
+  await ctx.payments.maintain(); ctx.tick(11000); await ctx.payments.maintain();
+  assert.equal(db.getAccountBalance('alice'), 100000);
+
+  const bumped = ctx.w.bump(first); // new transaction id, same coins, same output
+  let status = await ctx.payments.maintain();
+  assert.equal(db.getAccountBalance('alice'), 100000, 'no second credit');
+  assert.deepEqual([status.ok, status.instantMissing, status.instantPendingGrains, status.instantExposureGrains, status.owedGrains], [true, 0, 100000, 100000, 100000]);
+  assert.equal(db.getLedgerByHash(first, 'deposit').status, 'expired');
+  assert.equal(db.getLedgerByHash(bumped, 'deposit').status, 'credited');
+  ctx.tick(60000); await ctx.payments.maintain(); await ctx.payments.maintain();
+  assert.equal(db.getAccountBalance('alice'), 100000, 'still no second credit after the usual wait');
+
+  ctx.w.mine(2); status = await ctx.payments.maintain();
+  ctx.w.mine(3); await ctx.payments.maintain(); await ctx.payments.maintain();
+  assert.equal(db.getAccountBalance('alice'), 100000);
+  assert.deepEqual([status.ok, status.walletGrains, status.owedGrains, status.instantExposureGrains], [true, 100000, 100000, 0]);
+  const books = ctx.payments.booksReport();
+  assert.deepEqual([books.received, books.owed, books.differenceSats, books.accounts.length], [100000, 100000, 0, 0]);
+  assert.equal(ctx.payments.breakerState().tripped, false);
+  assert.equal(ctx.deposits.length, 1, 'the player is told about one deposit');
+  assert.equal(ctx.alerts.filter(m => /disappeared|never arrived/.test(m)).length, 0);
+});
+
+test('a replacement that confirms before it is ever seen waiting is still the same deposit', async () => {
+  const ctx = setup({ scruple: ALL_INSTANT });
+  const { address } = await ctx.payments.getDepositAddress({ userId: 'alice' });
+  const first = ctx.w.pay(sha(address), 100000);
+  await ctx.payments.maintain(); ctx.tick(11000); await ctx.payments.maintain();
+  const bumped = ctx.w.bump(first);
+  ctx.w.mine(3); // the server was not looking while it was replaced and buried
+  await ctx.payments.maintain(); await ctx.payments.maintain();
+  assert.equal(db.getAccountBalance('alice'), 100000);
+  assert.equal(db.getLedgerByHash(bumped, 'deposit').status, 'credited');
+  assert.equal(db.db.prepare("SELECT COUNT(*) AS n FROM xsl_ledger_entries WHERE direction='deposit' AND status='credited'").get().n, 1);
+  assert.equal(ctx.payments.status().ok, true);
+  assert.equal(ctx.payments.booksReport().differenceSats, 0);
+  assert.equal(ctx.payments.breakerState().tripped, false);
+});
+
+test('a replacement that pays more credits only the difference; a separate deposit is still its own', async () => {
+  const ctx = setup({ scruple: ALL_INSTANT });
+  const { address } = await ctx.payments.getDepositAddress({ userId: 'alice' });
+  const first = ctx.w.pay(sha(address), 100000);
+  await ctx.payments.maintain(); ctx.tick(11000); await ctx.payments.maintain();
+  ctx.w.bump(first, { amount: 130000 });
+  await ctx.payments.maintain();
+  assert.equal(db.getAccountBalance('alice'), 130000);
+  // An unrelated second payment (different coins) to the same address is a second deposit.
+  ctx.w.pay(sha(address), 40000);
+  await ctx.payments.maintain(); ctx.tick(11000); await ctx.payments.maintain();
+  assert.equal(db.getAccountBalance('alice'), 170000);
+  ctx.w.mine(2); await ctx.payments.maintain();
+  const books = ctx.payments.booksReport();
+  assert.deepEqual([books.received, books.owed, books.differenceSats], [170000, 170000, 0]);
+});
+
+test('nobody is paid out against money that has not arrived: withdrawals wait for it to confirm, unless the float covers it', async () => {
+  const ctx = setup({ scruple: ALL_INSTANT });
+  await deposit(ctx, 'bob', 100000);                       // confirmed coins of an honest player
+  const { address } = await ctx.payments.getDepositAddress({ userId: 'alice' });
+  ctx.w.pay(sha(address), 80000);
+  await ctx.payments.maintain(); ctx.tick(11000); await ctx.payments.maintain();
+  assert.equal(db.getAccountBalance('alice'), 80000);       // credited, still unconfirmed
+
+  const requestId = rid();
+  const out = await ctx.payments.requestWithdrawal({ userId: 'bob', address: PLAYER_WALLET, amount: 50000, requestId });
+  assert.equal(out.status, 'in_flight');
+  assert.equal(out.txid, null, 'accepted and debited, but not signed yet');
+  await ctx.payments.maintain();
+  assert.equal(ctx.w.submits.length, 0);
+  ctx.w.mine(); // Alice's payment gets its first confirmation
+  await ctx.payments.maintain();
+  assert.equal(ctx.w.submits.length, 1, 'now confirmed coins cover everything owed');
+  assert.match(txRow(requestId).txid, /^[0-9a-f]{64}$/);
+});
+
+test('with a float as large as the unconfirmed deposits, nobody waits for a withdrawal', async () => {
+  const second = setup({ scruple: ALL_INSTANT });
+  second.w.fund(second.w.newKey(false).addrHash, 80000, { confirmations: 5 });
+  await deposit(second, 'bob', 100000);
+  const other = await second.payments.getDepositAddress({ userId: 'alice' });
+  second.w.pay(sha(other.address), 80000);
+  await second.payments.maintain(); second.tick(11000); await second.payments.maintain();
+  const paid = await second.payments.requestWithdrawal({ userId: 'bob', address: PLAYER_WALLET, amount: 50000, requestId: rid() });
+  assert.match(paid.txid, /^[0-9a-f]{64}$/);
+});
+
+test('a player who loses every chip before the deposit confirms has no claim; the coin backs whoever won', async () => {
+  const ctx = setup({ scruple: ALL_INSTANT });
+  const { address } = await ctx.payments.getDepositAddress({ userId: 'alice' });
+  const key = ctx.w.pay(sha(address), 100000);
+  await ctx.payments.maintain(); ctx.tick(11000); await ctx.payments.maintain();
+  ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'silo1000', amountSats: 100000 });
+  await deposit(ctx, 'bob', 100000);
+  ctx.payments.buyInFromAccount({ userId: 'bob', tableId: 'silo1000', amountSats: 100000 });
+  if (ctx.game.handStartTimeout) { clearTimeout(ctx.game.handStartTimeout); ctx.game.handStartTimeout = null; }
+  // Alice loses all of it to Bob at the table (the engine moved the chips).
+  const seat = id => ctx.game.players.find(p => p && p.userId === id);
+  seat('bob').stack += seat('alice').stack; seat('alice').stack = 0;
+  ctx.payments.returnStackToAccount({ userId: 'bob', tableId: 'silo1000' });
+  assert.deepEqual([db.getAccountBalance('alice'), db.getAccountBalance('bob')], [0, 200000]);
+
+  // Bob cannot be paid Alice's part until her payment is real.
+  const requestId = rid();
+  await ctx.payments.requestWithdrawal({ userId: 'bob', address: PLAYER_WALLET, amount: 200000, requestId });
+  assert.equal(txRow(requestId).txid, null);
+
+  ctx.w.mine(2); // the deposit confirms: the coin lands in the site's wallet
+  let status = await ctx.payments.maintain();
+  assert.equal(db.getLedgerByHash(key, 'deposit').status, 'credited');
+  assert.equal(db.getAccountBalance('alice'), 0, 'the deposit confirming gives the loser nothing back');
+  assert.match(txRow(requestId).txid, /^[0-9a-f]{64}$/, 'the winner is paid once the money is there');
+  ctx.w.mine(2); status = await ctx.payments.maintain();
+  assert.equal(withdrawalRow(requestId).status, 'succeeded');
+  const books = ctx.payments.booksReport();
+  assert.deepEqual([books.received, books.paidOut, books.owed, books.differenceSats], [200000, 200000, 0, 0]);
+  assert.equal(status.ok, true);
+  assert.equal(ctx.payments.breakerState().tripped, false);
 });

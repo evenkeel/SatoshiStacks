@@ -112,6 +112,13 @@ test('fast deposits are explained, and a payment about to be credited says so', 
   assert.match(waiting, /0 of 2 confirmations/);
 });
 
+test('when every deposit is instant the screen says so, and when it can be withdrawn', () => {
+  const html = depositHTML({...scruple, instantDepositMaxGrains: 10000000, instantDepositsAll: true}, 0);
+  assert.match(html, /credited within seconds of being sent, and you can play right away/);
+  assert.match(html, /Withdrawing it becomes possible once it has 2 confirmations, about 10 minutes/);
+  assert.doesNotMatch(html, /Larger ones/);
+});
+
 test('the Scruple account view crosses out the old name', () => {
   const html = cashoutHTML(ready);
   assert.match(html, /<s class="brand-old">Satoshi<\/s><span class="brand-new">Scruple<\/span>Stacks holds this Scruple for you/);

@@ -46,7 +46,9 @@ function accountState({ db, config, games, payments, accountPayments = payments,
       depositAddress: accountPayments?.depositAddressFor(userId) || null,
       depositConfirmations: S.depositConfirmations,
       // Deposits up to this size are credited within seconds of being sent (0 = never).
-      instantDepositMaxGrains: S.instantDeposits ? S.instantDepositMaxGrains : 0,
+      // With no limit of its own, that is every deposit the site accepts.
+      instantDepositMaxGrains: S.instantDeposits ? (S.instantDepositMaxGrains || S.instantExposureCapGrains || S.hotWalletCapGrains) : 0,
+      instantDepositsAll: !!S.instantDeposits && !S.instantDepositMaxGrains,
       minDepositGrains: config.SCRUPLE_DUST_GRAINS,
       // Coins seen on chain that are not credited yet.
       incoming: accountPayments?.playerActivity(userId).incoming || [],

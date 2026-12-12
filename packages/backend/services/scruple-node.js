@@ -122,6 +122,9 @@ function createScrupleNode({ rpc, cookieFile, timeoutMs = 10000, request = http.
       confirmations: t.confirmations || 0, blockHeight: t.block_height ?? null,
       fee: t.fee ?? null, doubleSpendDetected: !!t.double_spend_detected,
       outputs: (t.outputs || []).map(o => ({ index: o.index, addrHash: o.addr_hash, addrVersion: o.addr_version, amount: o.amount })),
+      // The coins this transaction spends, as the chain addresses them. Two
+      // transactions that share one cannot both confirm.
+      inputs: (t.inputs || []).map(i => `${i.height}:${i.tx_index}:${i.out_index}`),
       rawHex: typeof t.raw_hex === 'string' ? t.raw_hex : null,
     };
   }

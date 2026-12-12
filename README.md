@@ -12,10 +12,10 @@ With `SCRUPLE_ENABLED=true`:
 - **Silo 1000** at `/silo1000` is the real-money table: blinds 500/1,000
   grains, buy-in 20,000 to 100,000 grains (100,000,000 grains are 1 XSL). The
   site's home page redirects to it.
-- Deposits go to a personal on-chain address. Up to 200,000 grains are credited
-  within seconds of being sent; larger deposits after two confirmations.
-  Withdrawals go to any Scruple address the player enters, less a flat
-  1,000-grain fee, and are final after two confirmations.
+- Deposits go to a personal on-chain address and are credited within seconds
+  of being sent, before they confirm. Withdrawals go to any Scruple address the
+  player enters, less a flat 1,000-grain fee, are paid only from confirmed
+  coins, and are final after two confirmations.
 - The house takes a rake of 1% of each pot that sees a flop, at most 3,000
   grains a hand. Nothing is taken from a hand that ends before the flop.
 - On a Scruple site the page is served with the old name crossed out

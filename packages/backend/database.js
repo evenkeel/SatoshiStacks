@@ -139,7 +139,8 @@ function createScrupleSchema() {
       amount        INTEGER NOT NULL CHECK(amount > 0),
       tx_hex        TEXT,
       credited_at   INTEGER NOT NULL DEFAULT (strftime('%s','now')),
-      missing_since INTEGER
+      missing_since INTEGER,
+      inputs_json   TEXT
     );
     -- The house's share of each raked pot, written in the same transaction as
     -- the hand and the table snapshot that already reflects it.
@@ -157,6 +158,9 @@ function createScrupleSchema() {
       updated_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
     );
   `);
+  // Added after the table first shipped: the coins an early-credited payment
+  // spends, so a replacement of it (a fee bump) is recognised as the same deposit.
+  try { db.exec('ALTER TABLE xsl_instant_credits ADD COLUMN inputs_json TEXT'); } catch (_) { /* already there */ }
 }
 
 // In-memory badge cache to avoid DB queries on every game state broadcast

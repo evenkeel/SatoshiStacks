@@ -48,33 +48,55 @@ and watch `owedGrains`.
 
 ### Instant deposits
 
-Waiting ten minutes to sit down is a poor welcome, so a small deposit is
-credited before it confirms. Scruple is built for this: nodes keep the first
-version of a payment they see, a fee bump must leave every recipient's output
-intact, and a node that sees a conflicting payment broadcasts a proof of it.
-An ordinary sender therefore cannot pull a payment back. A miner can, by
-putting a conflicting payment straight into a block they mine, so the feature
-is bounded rather than trusted:
+Every deposit is credited before it confirms, a few seconds after it is sent,
+so a player can sit down straight away. Scruple is built for this: nodes keep
+the first version of a payment they see, a fee bump must leave every
+recipient's output intact, and a node that sees a conflicting payment
+broadcasts a proof of it. An ordinary sender therefore cannot pull a payment
+back. A miner can, by putting a conflicting payment straight into a block they
+mine. The design assumes that will be tried:
 
-- Only a deposit of at most `SCRUPLE_INSTANT_DEPOSIT_MAX_GRAINS` (200,000) is
-  credited early, after it has been in this node's mempool for
-  `SCRUPLE_INSTANT_DELAY_MS` (10 seconds) with no double-spend proof.
-- Everything credited early and not yet buried counts against
-  `SCRUPLE_INSTANT_EXPOSURE_CAP_GRAINS` (1,000,000). Past that, deposits wait
-  for confirmations. That cap is the most a miner could take.
-- A player cannot withdraw while one of their deposits is still unburied.
-  (Chips can still be lost to another player, which is why the cap exists.)
-- Each early credit is kept in `xsl_instant_credits` with the signed payment.
-  While it waits it counts toward the wallet. If the node forgets it (nodes
-  drop their mempool on restart) the server hands it back to the network. If
-  it is truly gone, it stops counting, the operator is alerted, no further
-  early credits are made, and the solvency check pauses payments unless the
-  wallet's spare grains cover the hole.
+- **When it is credited.** After the payment has been in this node's mempool
+  for `SCRUPLE_INSTANT_DELAY_MS` (10 seconds) with no double-spend proof.
+- **How much.** Any deposit, as long as everything credited early and not yet
+  buried stays under `SCRUPLE_INSTANT_EXPOSURE_CAP_GRAINS`. Left unset, that is
+  the hot-wallet cap, so any deposit the site would accept is instant.
+  `SCRUPLE_INSTANT_DEPOSIT_MAX_GRAINS` can still limit a single deposit; past
+  either limit a deposit waits for confirmations instead.
+- **Nobody is paid out against money that has not arrived.** A withdrawal is
+  signed only when CONFIRMED coins cover everything owed. Deposits that are
+  credited but still unconfirmed therefore hold every withdrawal back until
+  they are in a block (about five minutes), unless the wallet's float is at
+  least as large as they are. This is what limits a thief: chips bought with a
+  payment that never arrives cannot be turned into coins from other players'
+  money. The only coins such a thief can reach are the float.
+- **The depositor** cannot withdraw at all while one of their own deposits is
+  unburied.
+- **Fee bumps.** A sender may bump the fee of a waiting payment, which gives it
+  a new transaction id. The replacement spends the same coins, so the server
+  recognises it as the same deposit: the one credit moves to the new
+  transaction and nothing is credited twice. (Each early credit is kept in
+  `xsl_instant_credits` with the coins it spends and a copy of the payment.)
+- **A node that forgets it.** Nodes drop their mempool on restart; the server
+  hands the payment back to the network.
+- **A payment that can never arrive** (its coins were spent by something else
+  in a block). If the whole credit is still in the player's account, it is
+  taken back, the operator is told, and that is the end of it. If any of it
+  has moved to a table or another player, nothing is taken: the credit is
+  marked missing, stops counting toward the wallet, no further early credits
+  are made, and the solvency check pauses payments unless the float covers the
+  hole. Players may then hold chips nothing backs, and the house makes that
+  good. The most this can ever be is the exposure cap.
 
-To clear a lost early credit: top the wallet up by that amount (or accept the
-loss out of the spare), then delete its row from `xsl_instant_credits` and
-resume payments from the admin page. `SCRUPLE_INSTANT_DEPOSITS=false` turns the
-whole feature off.
+**Losing the chips before the deposit confirms** changes nothing. The deposit
+address belongs to the hot wallet, so the coin arrives there whatever happened
+at the table. The player's claim is their balance, which is now zero; the coin
+backs whoever won the chips (less rake), and they are paid once it confirms.
+
+To clear a missing early credit: top the wallet up by that amount (or accept
+the loss out of the float), delete its row from `xsl_instant_credits`, and
+resume payments from the admin page. `SCRUPLE_INSTANT_DEPOSITS=false` makes
+every deposit wait for `SCRUPLE_DEPOSIT_CONFIRMATIONS`.
 
 ## Rake
 
@@ -119,6 +141,10 @@ further withdrawals wait their turn (`reserved`, no transaction id yet) and go
 out as change confirms, typically one or two blocks later.
 
 ### Why the hot wallet needs a small float
+
+The float does two jobs. It lets withdrawals go out while new deposits are
+still unconfirmed (see Instant deposits), and it pays for the odd expensive
+miner fee, described here.
 
 The miner fee is about 340 grains for one input and about 265 more for each
 extra input. The player always pays the flat fee and receives exactly the net
