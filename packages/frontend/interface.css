@@ -213,3 +213,10 @@ body.poker-app.brand-scruple.is-mobile .brand-wordmark { width: 112px; }
 /* Share one hand to Nostr */
 .poker-app .hand-share-preview { max-height: 220px; overflow: auto; margin: 10px 0; padding: 10px; border: 1px solid #60767c; border-radius: 7px; background: #14252e; color: #f5eedf; font: 11px/1.5 ui-monospace, monospace; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .poker-app .hand-share-comment { font-family: inherit; font-size: 13px; }
+
+/* Which account is signed in, on every screen where money moves */
+.poker-app .wallet-identity { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid #60767c; border-radius: 9px; background: #14252e; text-align: left; }
+.poker-app .wallet-identity-label { flex-basis: 100%; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #9fb4b0; }
+.poker-app .wallet-identity-name { font-size: 16px; color: #ffd76a; overflow-wrap: anywhere; }
+.poker-app .wallet-identity-nip05 { font-size: 13px; color: #cbd8d4; overflow-wrap: anywhere; }
+.poker-app .wallet-identity-npub { font: 600 12px/1.5 ui-monospace, 'SF Mono', Menlo, monospace; color: #f5eedf; overflow-wrap: anywhere; }

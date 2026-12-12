@@ -7,6 +7,19 @@
 // Lightning, or grains of Scruple). Fields named *Sats carry that currency;
 // `currency` says which, and `tableCurrency` says what the table plays in. A
 // table in another currency is a play-money table.
+const { npubEncode } = require('nostr-tools/nip19');
+
+// Who the server takes this session to be, in the terms a player knows: their
+// Nostr name and npub. Shown wherever money is about to move, so nobody
+// deposits to an account they did not mean to be signed in to.
+function accountIdentity(db, userId) {
+  const player = typeof db.getPlayer === 'function' ? db.getPlayer(userId) : null;
+  let npub = player?.npub || null;
+  if (!npub && /^[0-9a-f]{64}$/.test(String(userId))) { try { npub = npubEncode(userId); } catch (_) { npub = null; } }
+  const claim = typeof db.getNip05Claim === 'function' ? db.getNip05Claim(userId) : null;
+  return { npub, name: player?.nostr_name || null, nip05: claim ? `${claim}@satoshistacks.com` : null };
+}
+
 function accountState({ db, config, games, payments, accountPayments = payments, userId, tableId, watchOnly = false }) {
   const realMoney = config.isRealMoney(tableId);
   const currency = config.MONEY_CURRENCY || 'sats';
@@ -31,6 +44,7 @@ function accountState({ db, config, games, payments, accountPayments = payments,
     canBuyIn: realMoney && !!payments && !payments.breakerState().tripped && !watchOnly,
     depositsEnabled, withdrawalsEnabled,
     transfers: db.getAccountHistory(userId),
+    account: accountIdentity(db, userId),
   };
   if (rail === 'scruple') {
     const S = config.SCRUPLE;
@@ -42,6 +56,8 @@ function accountState({ db, config, games, payments, accountPayments = payments,
     state.deposits = [];
     state.scruple = {
       network: S.network,
+      // The deposit screen is drawn from this block alone, so it carries the identity too.
+      account: state.account,
       // The player's permanent address, once one has been created for them.
       depositAddress: accountPayments?.depositAddressFor(userId) || null,
       depositConfirmations: S.depositConfirmations,
@@ -66,4 +82,4 @@ function accountState({ db, config, games, payments, accountPayments = payments,
   return state;
 }
 
-module.exports = { accountState };
+module.exports = { accountState, accountIdentity };

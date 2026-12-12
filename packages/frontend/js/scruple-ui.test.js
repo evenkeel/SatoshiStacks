@@ -151,3 +151,22 @@ test('the browser tab keeps the original name and icon: no crossing out there', 
   assert.match(page, /<title>Satoshi Stacks<\/title>/);
   assert.match(page, /rel="icon" href="\/img\/brand-icon\.svg/);
 });
+
+test('the account and deposit screens say plainly which account is signed in', () => {
+  const account = { npub: 'npub1' + 'q'.repeat(20) + 'abcdefgh' + 'z'.repeat(22) + 'wxyz2345', name: 'Allen', nip05: 'allen@satoshistacks.com' };
+  for (const html of [cashoutHTML({ ...ready, account }), depositHTML({ ...scruple, account }, 0)]) {
+    assert.match(html, /Signed in as/);
+    assert.match(html, /wallet-identity-name">Allen</);
+    assert.match(html, /allen@satoshistacks\.com/);
+    assert.match(html, /npub1qqqqqqqq…wxyz2345/, 'the start and end of the npub, the way people recognise theirs');
+    assert.ok(html.includes(`title="${account.npub}"`), 'the whole npub is there to check');
+  }
+  // On the deposit screen it comes before the address, and the text ties the two together.
+  const deposit = depositHTML({ ...scruple, account }, 0);
+  assert.ok(deposit.indexOf('Signed in as') < deposit.indexOf('scrupleDepositAddress'));
+  assert.match(deposit, /credited to the account shown above/);
+  // An account with no name still shows its npub; a hostile name cannot inject markup.
+  assert.match(depositHTML({ ...scruple, account: { npub: account.npub, name: null, nip05: null } }, 0), /Signed in as[\s\S]*npub1qqqqqqqq…wxyz2345/);
+  assert.doesNotMatch(depositHTML({ ...scruple, account: { ...account, name: '<img src=x onerror=alert(1)>' } }, 0), /<img/);
+  assert.doesNotMatch(depositHTML({ ...scruple, account: { npub: '"><script>x</script>', name: 'A' } }, 0), /<script>/);
+});
