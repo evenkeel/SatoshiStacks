@@ -118,6 +118,8 @@ markers are omitted. The pot uses a bounded sample of up to 24 chip icons above
 the board, with the exact amount shown below it. The top-center chip tray opens
 sound/chat settings and hand history.
 
+Hands are never posted to Nostr by the server. A player can share one finished hand they played from the Hand History panel (**Share**): the page shows exactly what will be posted, the player signs a note with their own key, and the server checks it (their signature, that hand's text, no mentions, an optional short comment) before passing it to the relays. The note shows that player's own hole cards and whatever was shown at the table.
+
 Public player responses use a safe field allowlist. Relay profile events require a valid signature and matching author. Payouts no longer depend on profile Lightning addresses or an LNURL resolver.
 
 ## Release

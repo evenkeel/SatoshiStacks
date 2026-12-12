@@ -2479,6 +2479,7 @@ function renderHistoryView() {
     text.textContent = '';
     if (prev) prev.disabled = true;
     if (next) next.disabled = true;
+    if ($('histShare')) $('histShare').disabled = true;
     return;
   }
 
@@ -2490,6 +2491,64 @@ function renderHistoryView() {
   text.textContent = handHistories[idx].history;
   if (prev) prev.disabled = idx <= 0;
   if (next) next.disabled = idx >= handHistories.length - 1;
+  // Only a finished hand the player was dealt into can be shared.
+  const share = $('histShare');
+  if (share) {
+    const mine = /(^|\n)Dealt to /.test(handHistories[idx].history || '');
+    share.disabled = !!handHistories[idx].inProgress || !mine;
+    share.title = share.disabled ? (mine ? 'You can share this hand once it is over' : 'You can share hands you played') : 'Post this hand to Nostr from your own account';
+  }
+}
+
+// ---- Share one hand to Nostr ------------------------------------------------
+// Hands are never posted automatically. A player may post one they played,
+// as a note signed by their own Nostr key; the server only checks it and
+// passes it to the relays (routes/hand-share.js).
+let pendingHandShare = null;
+async function openHandShare() {
+  const hand = handHistories[histViewIdx];
+  if (!hand) { showToast('There is no hand to share yet.'); return; }
+  if (!mySessionToken) { showToast('Sign in to share a hand to Nostr.'); return; }
+  if (hand.inProgress) { showToast('You can share this hand once it is over.'); return; }
+  const token = mySessionToken;
+  try {
+    const response = await fetch(`/api/my/hands/${encodeURIComponent(hand.handId)}/share`, { headers: { 'x-session-token': token }, cache: 'no-store' });
+    const data = await response.json();
+    if (!response.ok || !data.success) throw new Error(data.error || 'This hand cannot be shared.');
+    if (mySessionToken !== token) return;
+    pendingHandShare = { handId: hand.handId, token, content: data.content, tags: data.tags, busy: false };
+    walletView = 'hand-share'; // account updates must not redraw over this dialog
+    showWalletModal('Share this hand to Nostr', window.StacksHandShare.dialogHTML(data));
+  } catch (error) { showToast(error.message || 'This hand cannot be shared.'); }
+}
+async function confirmHandShare() {
+  const share = pendingHandShare;
+  const status = $('handShareStatus'), button = document.querySelector('[data-action="confirm-share-hand"]');
+  if (!share || share.busy || !status || !button) return;
+  if (mySessionToken !== share.token) { status.textContent = 'You signed out. Sign in and share again.'; return; }
+  const signer = localProfileSigner || (localStorage.getItem('ss_authMethod') === 'nip07' ? window.nostr : nip46Signer);
+  if (!signer || typeof signer.signEvent !== 'function') {
+    status.textContent = 'Your Nostr signing key is not available in this tab. Sign out, sign in again with your signer, then share.';
+    return;
+  }
+  share.busy = true; button.disabled = true;
+  status.textContent = 'Waiting for your signature…';
+  try {
+    const event = window.StacksHandShare.buildEvent(share, $('handShareComment')?.value, Math.floor(Date.now() / 1000));
+    const signedEvent = await window.StacksProviders.withTimeout(() => signer.signEvent(event),
+      { timeoutMs: 90000, message: 'Signing timed out. Unlock your signer and try again.' });
+    if (pendingHandShare !== share || mySessionToken !== share.token) return;
+    status.textContent = 'Posting to Nostr…';
+    const response = await fetch(`/api/my/hands/${encodeURIComponent(share.handId)}/share`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-session-token': share.token }, body: JSON.stringify({ signedEvent }) });
+    const data = await response.json();
+    if (!response.ok || !data.success) throw new Error(data.error || 'The hand could not be shared.');
+    pendingHandShare = null;
+    showWalletModal('Shared to Nostr', window.StacksHandShare.resultHTML(data));
+  } catch (error) {
+    share.busy = false; button.disabled = false;
+    status.textContent = error.message || 'The hand could not be shared.';
+  }
 }
 
 // ============================================================
@@ -2541,6 +2600,7 @@ function initChat() {
     } catch (error) { showToast('Could not copy. Select the history text and copy it manually.'); }
   }
   $('histCopy')?.addEventListener('click', () => copyHistory(false));
+  $('histShare')?.addEventListener('click', openHandShare);
   $('histCopyId')?.addEventListener('click', () => copyHistory(true));
   $('histLive')?.addEventListener('click', () => { histViewIdx = handHistories.length - 1; renderHistoryView(); });
 
@@ -3509,6 +3569,7 @@ document.addEventListener('click', (e) => {
     case 'refresh-cashout': startCashout(); break;
     case 'copy-buyin-invoice': copyBuyinInvoice(); break;
     case 'close-wallet': closeWalletModal(); break;
+    case 'confirm-share-hand': confirmHandShare(); break;
     case 'submit-bunker': submitBunkerLogin(); break;
     case 'nip07-login': handleNIP07Login(); break;
     case 'show-private-key': showPrivateKeyScreen(); break;

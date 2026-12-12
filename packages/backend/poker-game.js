@@ -1081,7 +1081,7 @@ class PokerGame {
   /**
    * Save completed hand to database using atomic settlement.
    * Single transaction: hand record + player records + chip updates + snapshot cleanup.
-   * Returns handId for Nostr publishing.
+   * Returns the hand id.
    */
   saveHandToDatabase(startTime, winners) {
     try {
@@ -1171,12 +1171,8 @@ class PokerGame {
         }
       });
 
-      // Publish hand history to Nostr (fire-and-forget — failure doesn't affect game)
-      if (this.onPublishHandHistory) {
-        const playerPubkeys = playerData.map(p => p.user_id);
-        this.onPublishHandHistory(handHistoryText, handId, this.tableId, playerPubkeys);
-      }
-
+      // Hands are never posted anywhere by the server. A player who wants to
+      // share one posts it from their own Nostr account (routes/hand-share.js).
       return handId;
 
     } catch (error) {

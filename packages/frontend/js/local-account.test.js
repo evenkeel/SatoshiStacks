@@ -41,6 +41,18 @@ test('generated account authenticates with a valid signature and never sends its
     assert.equal(pure.verifyEvent(profileEvent),true);
     assert.equal(profileEvent.pubkey,await account.getPublicKey());
     await assert.rejects(account.signEvent({ kind: 1 }), /Only sign-in/);
+    // A hand the player chose to share is the one kind of note this key signs.
+    const now = Math.floor(Date.now()/1000), hand = [['t','poker'],['t','hand-history'],['subject','Poker hand at Silo 1000']];
+    const shared = await account.signEvent({kind:1,created_at:now,tags:hand,content:'Dealt to me [As Ad]'});
+    assert.equal(pure.verifyEvent(shared),true);
+    assert.equal(shared.pubkey,await account.getPublicKey());
+    // An ordinary note, a note that mentions or replies to someone, or one not marked as a hand: refused.
+    await assert.rejects(account.signEvent({kind:1,created_at:now,tags:[],content:'gm'}), /Only sign-in/);
+    await assert.rejects(account.signEvent({kind:1,created_at:now,tags:[['t','poker']],content:'gm'}), /Only sign-in/);
+    await assert.rejects(account.signEvent({kind:1,created_at:now,tags:[...hand,['p','ab'.repeat(32)]],content:'x'}), /Only sign-in/);
+    await assert.rejects(account.signEvent({kind:1,created_at:now,tags:[...hand,['e','ab'.repeat(32)]],content:'x'}), /Only sign-in/);
+    await assert.rejects(account.signEvent({kind:1,created_at:now,tags:hand}), /Only sign-in/);
+    await assert.rejects(account.signEvent({kind:4,created_at:now,tags:hand,content:'x'}), /Only sign-in/);
   } finally { account.destroy(); }
 });
 

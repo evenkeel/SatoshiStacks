@@ -209,3 +209,7 @@ body.poker-app.brand-scruple:not(.is-mobile) .brand-wordmark { width: 128px; }
 body.poker-app.brand-scruple.is-mobile .brand-wordmark { width: 112px; }
 .brand-old { text-decoration: line-through; text-decoration-color: #ff2e7e; text-decoration-thickness: .14em; opacity: .75; }
 .brand-new { display: inline-block; margin: 0 .22em 0 .12em; color: #fffbe8; font-style: italic; transform: rotate(-4deg); text-shadow: .07em .07em 0 #ff2e7e; }
+
+/* Share one hand to Nostr */
+.poker-app .hand-share-preview { max-height: 220px; overflow: auto; margin: 10px 0; padding: 10px; border: 1px solid #60767c; border-radius: 7px; background: #14252e; color: #f5eedf; font: 11px/1.5 ui-monospace, monospace; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.poker-app .hand-share-comment { font-family: inherit; font-size: 13px; }

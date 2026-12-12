@@ -1012,17 +1012,6 @@ function settleHand(handData, playerUpdates, tableSnapshot) {
   }
 }
 
-/**
- * Update hand record with Nostr event ID after publishing.
- */
-function updateHandNostrEventId(handId, eventId) {
-  try {
-    db.prepare('UPDATE hands SET nostr_event_id = ? WHERE hand_id = ?').run(eventId, handId);
-  } catch (error) {
-    console.error('[Database] Error updating nostr_event_id:', error);
-  }
-}
-
 // Initialize on module load
 initDatabase();
 
@@ -1372,7 +1361,6 @@ module.exports = {
   getAllHandSnapshots,
   deleteHandSnapshot,
   settleHand,
-  updateHandNostrEventId,
   // Lightning real-money ledger
   createDepositRow,
   settleDeposit,

@@ -186,12 +186,6 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
       nostr.checkAndAwardBadges(userId, stats, { userSockets, io, games, broadcastGameState });
     };
 
-    game.onPublishHandHistory = (text, handId, tableId, playerPubkeys) => {
-      nostr.publishHandHistory(text, handId, tableId, playerPubkeys).catch(e => {
-        console.error(`[Nostr] Failed to publish hand history: ${e.message}`);
-      });
-    };
-
   }
 
   // One disconnect-grace timer per player. A reconnect cancels it, so a later

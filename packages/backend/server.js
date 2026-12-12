@@ -15,6 +15,7 @@ const db = require('./database');
 const nostr = require('./services/nostr');
 const PokerGame = require('./poker-game');
 const apiRoutes = require('./routes/api');
+const { createHandShareRoutes } = require('./routes/hand-share');
 const adminRoutes = require('./routes/admin');
 const authRoutes = require('./routes/auth');
 const { createProfileRoutes, nip05Lookup } = require('./routes/profile');
@@ -187,6 +188,8 @@ app.get('/api/tables', (req, res) => {
 });
 
 // Mount route modules
+// A player posting one of their own hands to Nostr (never automatic).
+app.use('/api/my/hands', createHandShareRoutes());
 app.use('/api', apiRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/auth', authRoutes);

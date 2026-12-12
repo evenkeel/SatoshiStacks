@@ -15,7 +15,7 @@ const config = require('./config');
 const { setup } = require('./socket-handlers');
 const { authenticatedSocketId, clientAddress, networkKey } = require('./socket-session');
 const nostr = require('./services/nostr');
-nostr.scheduleLiveActivityUpdate = () => {}; nostr.checkAndAwardBadges = () => {}; nostr.publishHandHistory = async () => {};
+nostr.scheduleLiveActivityUpdate = () => {}; nostr.checkAndAwardBadges = () => {};
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const T = 'station100';
 
