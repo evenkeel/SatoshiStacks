@@ -21,6 +21,9 @@ const {createLightningAddressHandler} = require('./services/lightning-address');
 const socketHandlers = require('./socket-handlers');
 const { createLightning } = require('./services/lightning');
 const { createPayments } = require('./services/payments');
+const { createScrupleNode } = require('./services/scruple-node');
+const { createScrupleTeller } = require('./services/scruple-teller');
+const { createScruplePayments } = require('./services/scruple-payments');
 const { createAlerts, createReadinessWatch, channelsFromConfig } = require('./services/alerts');
 const { authenticatedSocketId } = require('./socket-session');
 
@@ -128,6 +131,10 @@ console.log('[Server] Helmet security headers enabled');
 
 // Static files & JSON parsing
 const frontendDir = path.join(__dirname, '../../packages/frontend');
+// On the Scruple site the front door is the Scruple table.
+if (config.SCRUPLE_ENABLED) {
+  app.get('/', (req, res) => res.redirect(302, config.TABLE_CONFIGS[config.DEFAULT_TABLE].route));
+}
 app.use(express.static(frontendDir));
 app.use(express.json({ limit: '16kb' }));
 
@@ -141,7 +148,7 @@ TABLE_ROUTES.forEach(route => {
 
 // Health check
 app.get('/health', (req, res) => {
-  const ready = !config.REALMONEY_ENABLED || walletReady;
+  const ready = !(config.REALMONEY_ENABLED || config.SCRUPLE_ENABLED) || walletReady;
   res.status(ready ? 200 : 503).json({ ok: ready, uptime: process.uptime(), tables: games.size, walletReady });
 });
 
@@ -156,7 +163,7 @@ app.get('/api/tables', (req, res) => {
     return {
       ...tc,
       realMoney: config.isRealMoney(tc.id),
-      depositsEnabled: !!payments?.depositsEnabled(),
+      depositsEnabled: config.isRealMoney(tc.id) && !!payments?.depositsEnabled(),
       playerCount: game ? game.players.filter(p => p !== null).length : 0,
       observerCount,
       handInProgress: game ? game.handInProgress : false,
@@ -171,6 +178,8 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/profile', createProfileRoutes({
   canPurchase: () => config.REALMONEY_ENABLED && walletReady && !!payments && !payments.breakerState().tripped,
+  // Usernames are priced in sats, so they are not offered while accounts hold Scruple.
+  purchasesOffered: () => !config.SCRUPLE_ENABLED,
   onUpdate(pubkey, profile) {
   const name = profile.display_name || profile.name || pubkey.slice(0,12);
   for (const [tableId, game] of games) {
@@ -309,6 +318,10 @@ function liveStacksTotal() {
   return total;
 }
 
+if (!config.SCRUPLE_ENABLED && db.MONEY_PREFIX) {
+  console.error('FATAL: the database opened the Scruple ledger but SCRUPLE_ENABLED is not true.');
+  process.exit(1);
+}
 if (config.REALMONEY_ENABLED) {
   const alerts = createAlerts({ channels: channelsFromConfig(config) });
   if (alerts.channelNames().length === 0) {
@@ -366,6 +379,66 @@ if (config.REALMONEY_ENABLED) {
   }
   maintainWallet();
   setInterval(maintainWallet, 15000).unref();
+}
+
+// ==================== SCRUPLE REAL-MONEY WIRING ====================
+// Same roles as above, over the Scruple chain: `accountPayments` always exists
+// (balances, returning a stack), `payments` only while the node, the hot wallet
+// and the books all check out.
+if (config.SCRUPLE_ENABLED) {
+  // The database chose its ledger when it loaded. It must be the grains one.
+  if (db.MONEY_PREFIX !== 'xsl_') {
+    console.error('FATAL: SCRUPLE_ENABLED=true but the database opened the Lightning ledger. Load config before the database.');
+    process.exit(1);
+  }
+  const alerts = createAlerts({ channels: channelsFromConfig(config) });
+  if (alerts.channelNames().length === 0) {
+    console.error('[Alerts] WARNING: Scruple real-money mode is on but no alert channel is configured. Set ALERT_NTFY_URL or ALERT_NOSTR_NPUB so wallet problems reach the operator.');
+  } else {
+    console.log(`[Alerts] Wallet alerts go to: ${alerts.channelNames().join(', ')}`);
+  }
+  const reportWalletReady = createReadinessWatch({ send: alerts.send });
+  const S = config.SCRUPLE;
+  const scruplePayments = createScruplePayments({
+    node: createScrupleNode({ rpc: S.rpc, cookieFile: S.cookieFile, timeoutMs: S.rpcTimeoutMs }),
+    teller: createScrupleTeller({ tellerPath: S.tellerPath, walletPath: S.walletPath, rpc: S.rpc,
+      cookieFile: S.cookieFile, network: S.network, timeoutMs: S.tellerTimeoutMs }),
+    db,
+    config,
+    getGame: (id) => games.get(id),
+    liveStacksTotal,
+    onDeposit: (row) => walletHandlers.accountDepositConfirmed(row),
+    onRefund: (row) => walletHandlers.refundToPlayer(row),
+    onWithdrawalUpdate: (userId, status) => walletHandlers.withdrawalUpdated(userId, status),
+    alert: (m) => { alerts.send(m); },
+  });
+  accountPayments = scruplePayments;
+  adminRoutes.setPayments(scruplePayments);
+  let maintenanceRunning = false;
+  let failedPasses = 0;
+  async function maintainScrupleWallet() {
+    if (maintenanceRunning) return;
+    maintenanceRunning = true;
+    try {
+      const status = await scruplePayments.maintain();
+      failedPasses = 0;
+      walletReady = status.ok;
+      payments = walletReady ? scruplePayments : null;
+      reportWalletReady(walletReady, status.reason);
+    } catch (error) {
+      // One missed pass (a slow reply from the node) does not close the
+      // cashier; a second in a row does. Nothing is paid without the node.
+      failedPasses++;
+      if (failedPasses >= 2 || !walletReady) {
+        walletReady = false;
+        payments = null;
+      }
+      console.error('[Scruple] Not ready:', error.message);
+      reportWalletReady(false, error.message);
+    } finally { maintenanceRunning = false; }
+  }
+  maintainScrupleWallet();
+  setInterval(maintainScrupleWallet, S.pollMs).unref();
 }
 
 // ==================== START ====================

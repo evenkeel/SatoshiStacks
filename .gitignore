@@ -78,3 +78,6 @@ poker.html
 # Future Lightning docs/integration (not needed for beta)
 docs/
 integration/
+
+# Scruple teller build output
+tools/scruple-teller/target/

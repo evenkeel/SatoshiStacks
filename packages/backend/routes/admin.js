@@ -227,7 +227,22 @@ router.get('/wallet', (req, res) => {
       feePolicy:{baseSats:config.LIGHTNING.withdrawalFeeBaseSats,ratePpm:config.LIGHTNING.withdrawalFeeRatePpm,
         limitSats:config.LIGHTNING.withdrawalFeeLimitSats,reserveSats:config.LIGHTNING.feeReserveSats,
         committedSats:paymentsRef?.outstandingFeeBudgets() || 0,maxPaths:config.LIGHTNING.maxPaymentPaths},
-      realMoneyEnabled: config.REALMONEY_ENABLED,
+      realMoneyEnabled: config.REALMONEY_ENABLED || config.SCRUPLE_ENABLED,
+      // 'sats' (Lightning) or 'grains' (Scruple). Every *Sats figure here is in this unit.
+      currency: config.MONEY_CURRENCY || 'sats',
+      scruple: config.SCRUPLE_ENABLED ? {
+        network: config.SCRUPLE.network,
+        depositConfirmations: config.SCRUPLE.depositConfirmations,
+        withdrawalFeeGrains: config.SCRUPLE.withdrawalFeeGrains,
+        minWithdrawalGrains: config.SCRUPLE.minWithdrawalGrains,
+        hotWalletCapGrains: config.SCRUPLE.hotWalletCapGrains,
+        // Last full check of the hot wallet against what players are owed.
+        status: paymentsRef?.status ? paymentsRef.status() : null,
+        depositAddresses: db.db.prepare('SELECT COUNT(*) AS n FROM xsl_deposit_addresses').get().n,
+        withdrawals: db.db.prepare(`SELECT ledger_id, address, net_grains, fee_charge_grains, txid, network_fee_grains,
+          prepared_at, first_broadcast_at, last_broadcast_at, confirmed_height, last_error
+          FROM xsl_withdrawal_txs ORDER BY ledger_id DESC LIMIT 50`).all(),
+      } : null,
       withdrawalsEnabled: paymentsRef ? paymentsRef.withdrawalsEnabled() : false,
       breaker: paymentsRef ? paymentsRef.breakerState() : { tripped: false, reason: null },
       // Read-only: owed vs. deposits − withdrawals − purchases. differenceSats must be 0.

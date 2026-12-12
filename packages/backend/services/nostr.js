@@ -159,12 +159,12 @@ function publishLiveActivity(tableId, games) {
     const tags = [
       ['d', `satoshistacks-table-${tableId}`],
       ['title', `SatoshiStacks Poker - Table ${tableId}`],
-      ['summary', isLive ? `${seatedPlayers.length} player${seatedPlayers.length !== 1 ? 's' : ''} • 25/50 blinds` : 'Table empty'],
+      ['summary', isLive ? `${seatedPlayers.length} player${seatedPlayers.length !== 1 ? 's' : ''} • ${game.smallBlind}/${game.bigBlind} blinds` : 'Table empty'],
       ['streaming', 'https://satoshistacks.com'],
       ['status', isLive ? 'live' : 'ended'],
       ['t', 'poker'],
       ['t', 'nostr'],
-      ['t', 'bitcoin']
+      ['t', config.tableCurrency(tableId) === 'grains' ? 'scruple' : 'bitcoin']
     ];
 
     for (const p of seatedPlayers) {

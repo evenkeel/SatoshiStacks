@@ -28,6 +28,10 @@
     function controls(disabled) {
       const data = active?.data, owned = !!data?.claimName, wants = $('profileClaimToggle').checked;
       const buying = wants && !owned;
+      // Usernames are sold for sats; when accounts hold another currency the
+      // offer is hidden (a name bought earlier still shows).
+      const offer = $('profileClaimToggle').closest('label');
+      if (offer) offer.hidden = !!data && data.purchasesOffered === false && !owned;
       for (const key of ['name','about','picture','website']) $('profile'+key).disabled = disabled;
       $('profileClaimToggle').disabled = disabled || owned;
       $('profileClaimName').disabled = disabled || owned || !wants;
