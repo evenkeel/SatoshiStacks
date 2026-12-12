@@ -122,6 +122,23 @@ lookup returns the account's key for `hootie` and `Hootie`. One test, a
 randomised card-privacy simulation unrelated to this change, failed its
 coverage check once locally and passed on every rerun and on the server.
 
+A seventh release followed at 23:24:31 UTC: commit `1e40531` in
+`/opt/satoshistacks-releases/1e40531`, backup
+`/var/backups/satoshistacks/release-20261212T232431Z`, 470 tests passed on the
+server first. It is the running release; its rollback returns to `9114c82`.
+It changes only the lockfile: ws 8.23.2, engine.io 6.6.13, engine.io-client
+6.6.9 and socket.io-adapter 2.5.9, for high-severity advisories published
+since CI last ran (they failed the audit step of the pull request's first
+check). `npm audit --audit-level=high` is clean on the server. Five moderate
+advisories remain in the Lightning packages, whose fix is a breaking upgrade
+of code that is switched off. Before shipping, a full play-money hand was
+played over real websockets locally (`scripts/smoke-local.cjs`); afterwards
+the live page connected with no errors.
+
+The branch was merged to `main` as pull request #5 (merge commit `557f790`)
+after its check passed on `1e40531`. `main` and the running release have
+identical files.
+
 ## What changed for players
 
 - The home page goes to **Silo 1000**, a 500/1,000-grain table with a 20,000 to
@@ -202,4 +219,3 @@ then `cp -p /var/backups/satoshistacks/release-20261212T201538Z/nginx-satoshista
 - The nightly backup copies the database but not the wallet file. The 24 words
   recover the coins; the file also holds which payments were already signed.
 - Backups are still not copied off the server.
-- The branch is not on GitHub.
