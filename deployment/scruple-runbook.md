@@ -189,16 +189,24 @@ Set `ALERT_NTFY_URL` or `ALERT_NOSTR_NPUB`. Without one, alerts only reach the l
 2. **Helper.** On a machine with Rust: `cargo build --release` in
    `tools/scruple-teller`, for the server's platform. Install the binary where
    the app user can run it. `scruple-teller version` prints the library version.
-3. **Hot wallet.** `SCRUPLE_PASSPHRASE=... scruple wallet new --wallet <path>`
-   prints a 24-word backup once. Write it down offline; it is the only way to
-   recover the coins if the server is lost. The file must be readable and
-   writable by the app user, in a directory that user can write to (the helper
-   keeps a lock file beside it).
+3. **Hot wallet.** The owner runs
+   [create-scruple-hot-wallet.sh](create-scruple-hot-wallet.sh) in their own
+   terminal (`ssh -t root@<server> /root/create-scruple-hot-wallet.sh`). It
+   prints the 24-word backup once, on that screen only, and stores a random
+   passphrase for the wallet file in a root-only file. The words are the only
+   way to recover the coins if the server is lost; nobody else should ever see
+   them. The wallet's first address (printed at the end) is never given to a
+   player: use it for the float. Anyone with root on the server can spend the
+   hot wallet, which is why it holds little.
 4. **Settings.** Fill the Scruple section of `.env` (see `.env.example`). Set
    `REALMONEY_ENABLED=false`, an explicit `CORS_ORIGIN`, the two caps and an
    alert channel.
 5. **Nginx.** `/silo1000` must proxy to the app like `/station100`, and
    `location = /` should redirect to `/silo1000`. `nginx-live.conf` shows both.
+   [scruple-go-live.sh](scruple-go-live.sh) does steps 4 to 6 for a prepared
+   release: it checks the node, helper and wallet, refuses while anyone is
+   seated, backs everything up, switches PM2, returns to the previous release
+   by itself if the wallet does not come up, then edits Nginx.
 6. **Check.** `/health` is 200, `/api/tables` shows `silo1000` with
    `depositsEnabled: true`, and the admin wallet view shows `status.ok: true`.
 7. **Float and first deposit.** Send the float, then make one small deposit and
