@@ -26,6 +26,14 @@ The second release fixed two things seen on the live page after the first: the
 sign on the felt still showed the old lettering, and the tab title's
 strikethrough landed one letter to the right.
 
+A third release, front-end only, followed at 20:25:21 UTC: commit
+`66f9465` in `/opt/satoshistacks-releases/66f9465`, backup
+`/var/backups/satoshistacks/release-20261212T202521Z`, 445 tests passed on the
+server first. The second release had written the title's strike as plain
+tildes; this one strikes out "Satoshi" properly, with a form for Apple's system
+font and the standard form elsewhere. It is the running release. The manifest
+`current-release.json` has the exact details; its rollback returns to `dfcc5d7`.
+
 ## What changed for players
 
 - The home page goes to **Silo 1000**, a 500/1,000-grain table with a 20,000 to
