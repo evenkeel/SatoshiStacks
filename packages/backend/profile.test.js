@@ -165,3 +165,19 @@ test('one account cannot rename its claim and failed saves do not reserve names'
   assert.equal((await request('/profile',another.token,{signedEvent:sign(another,{}),previousEventId:null,claimName:'rollback'})).status,409);
   assert.deepEqual((await request('/.well-known/nostr.json?name=rollback')).data.names,{});
 });
+
+test('the admin account resolves as hootie@satoshistacks.com, in any letter case, and the name cannot be claimed', async () => {
+  const pubkey = '75362e9c696a9c90f14197d38e613ab62d516a6fcb792f6ed5d8335f492c94ff';
+  for (const name of ['hootie', 'Hootie', 'HOOTIE']) {
+    const lookup = await request('/.well-known/nostr.json?name=' + name);
+    assert.deepEqual(lookup.data.names, { hootie: pubkey });
+    assert.equal(lookup.headers.get('access-control-allow-origin'), '*');
+  }
+  const all = await request('/.well-known/nostr.json');
+  assert.equal(all.data.names.hootie, pubkey);
+  const owner = player();
+  const event = sign(owner, { name: 'Impostor', nip05: 'hootie@satoshistacks.com' });
+  const taken = await request('/profile', owner.token, { signedEvent: event, previousEventId: null, claimName: 'hootie' });
+  assert.notEqual(taken.status, 200);
+  assert.notEqual((await request('/.well-known/nostr.json?name=hootie')).data.names.hootie, owner.pubkey);
+});

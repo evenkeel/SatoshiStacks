@@ -69,8 +69,8 @@ const SCRUPLE = {
   // putting a conflicting payment straight into a block. The two limits below
   // bound what that could ever cost: one deposit, and all unburied ones together.
   instantDeposits: process.env.SCRUPLE_INSTANT_DEPOSITS !== 'false',
-  // 0 = no limit of its own: any one deposit may be credited early as long as
-  // the total stays under the exposure cap, and that cap is the hot-wallet cap.
+  // 0 = no limit of its own. Unset, the unburied total is bounded by the
+  // hot-wallet cap if there is one, and otherwise not at all.
   instantDepositMaxGrains: integerSetting('SCRUPLE_INSTANT_DEPOSIT_MAX_GRAINS', 0, 0),
   instantExposureCapGrains: integerSetting('SCRUPLE_INSTANT_EXPOSURE_CAP_GRAINS', 0, 0),
   instantDelayMs: integerSetting('SCRUPLE_INSTANT_DELAY_MS', 10000, 0, 600000),
@@ -78,7 +78,8 @@ const SCRUPLE = {
   withdrawalConfirmations: integerSetting('SCRUPLE_WITHDRAWAL_CONFIRMATIONS', 2, 1, 1000),
   // A coin pays a withdrawal only once it is this deep in the chain.
   spendConfirmations: integerSetting('SCRUPLE_SPEND_CONFIRMATIONS', 2, 1, 1000),
-  // New deposits are refused (the address is hidden) once the site owes this much.
+  // Optional limits; 0 = none. With a cap, new deposits are refused (the
+  // address is hidden) once the site owes that much in total.
   hotWalletCapGrains: integerSetting('SCRUPLE_HOT_WALLET_CAP_GRAINS', 0, 0),
   maxWithdrawalGrains: integerSetting('SCRUPLE_MAX_WITHDRAWAL_GRAINS', 0, 0),
   // Smallest withdrawal. The network refuses outputs under 5,000 grains.
@@ -117,11 +118,9 @@ if (SCRUPLE_ENABLED) {
     console.error('FATAL: SCRUPLE_NETWORK must be mainnet, testnet or devnet.');
     process.exit(1);
   }
-  if (!(SCRUPLE.hotWalletCapGrains > 0) || !(SCRUPLE.maxWithdrawalGrains > 0)) {
-    console.error('FATAL: SCRUPLE_ENABLED=true requires SCRUPLE_HOT_WALLET_CAP_GRAINS and SCRUPLE_MAX_WITHDRAWAL_GRAINS (>0) to bound exposure.');
-    process.exit(1);
-  }
-  if (SCRUPLE.maxWithdrawalGrains < SCRUPLE.hotWalletCapGrains) {
+  // Both limits are optional: 0 (or unset) means none. Players may then hold
+  // and withdraw any amount. If both are set, a full balance must fit in one withdrawal.
+  if (SCRUPLE.hotWalletCapGrains > 0 && SCRUPLE.maxWithdrawalGrains > 0 && SCRUPLE.maxWithdrawalGrains < SCRUPLE.hotWalletCapGrains) {
     console.error('FATAL: SCRUPLE_MAX_WITHDRAWAL_GRAINS must cover SCRUPLE_HOT_WALLET_CAP_GRAINS so a full balance can always exit.');
     process.exit(1);
   }

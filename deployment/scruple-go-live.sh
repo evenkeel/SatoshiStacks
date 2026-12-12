@@ -27,7 +27,6 @@ COOKIE=/var/lib/scruple/mainnet/.cookie
 TELLER=/opt/scruple-teller/scruple-teller
 NGINX_SITE=/etc/nginx/sites-available/satoshistacks
 TABLE_ROUTE=silo1000
-CAP_GRAINS=10000000
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 BACKUP=/var/backups/satoshistacks/release-$STAMP
 
@@ -86,6 +85,8 @@ say "backups in $BACKUP"
 # ---- 3. Settings for the new release -------------------------------------------
 ENVFILE=$REL/packages/backend/.env
 cp -p "$PREV/packages/backend/.env" "$ENVFILE"
+# No site-wide cap on what players may hold or withdraw (earlier releases set one).
+sed -i '/^SCRUPLE_HOT_WALLET_CAP_GRAINS=/d; /^SCRUPLE_MAX_WITHDRAWAL_GRAINS=/d' "$ENVFILE"
 if ! grep -q '^SCRUPLE_NETWORK=' "$ENVFILE"; then
   {
     echo
@@ -95,8 +96,6 @@ if ! grep -q '^SCRUPLE_NETWORK=' "$ENVFILE"; then
     echo "SCRUPLE_COOKIE_FILE=$COOKIE"
     echo "SCRUPLE_WALLET_PATH=$WALLET"
     echo "SCRUPLE_TELLER_PATH=$TELLER"
-    echo "SCRUPLE_HOT_WALLET_CAP_GRAINS=$CAP_GRAINS"
-    echo "SCRUPLE_MAX_WITHDRAWAL_GRAINS=$CAP_GRAINS"
     printf 'SCRUPLE_PASSPHRASE=%s\n' "$(cat "$PASSFILE")"
   } >> "$ENVFILE"
 fi
@@ -154,7 +153,14 @@ if f"|{route})$" not in text:
     text = text.replace(old_tables, f"location ~ ^/(station100|{route})$ {{")
 if "location = / {" not in text:
     assert text.count(old_root) == 1, "landing page block not found exactly once"
-    text = text.replace(old_root, f"    # The home page goes straight to the Scruple table. Other paths still\n    # fall through to the landing page below, which is unchanged.\n    location = / {{\n        return 302 /{route};\n    }}\n\n" + old_root)
+    text = text.replace(old_root, f"    # The home page goes straight to the Scruple table.\n    location = / {{\n        return 302 /{route};\n    }}\n\n" + old_root)
+# Every other address that is not part of the app goes to the table too. The
+# old landing page file stays on disk (/opt/coming-soon.html) but is not served.
+if "try_files /coming-soon.html" in text:
+    import re
+    block = re.search(r"    location / \{\n.*?\n    \}\n", text, re.S)
+    assert block and "coming-soon.html" in block.group(0), "landing page block not found"
+    text = text.replace(block.group(0), f"    # Anything else goes to the table as well. The old landing page file\n    # (/opt/coming-soon.html) is kept on disk but is no longer served.\n    location / {{\n        return 302 /{route};\n    }}\n")
 open(path, "w").write(text)
 PY
 if ! nginx -t >/dev/null 2>&1; then
@@ -178,7 +184,7 @@ json.dump({
   "health": json.loads(health),
   "tests": "all tests passed on the server before the live configuration was copied in",
   "landing_page_unchanged": True,
-  "home_page": "redirects to /silo1000",
+  "home_page": "every address outside the app redirects to /silo1000",
 }, open(path, "w"), indent=2)
 PY
 say "done. Rollback: pm2 delete satoshistacks && pm2 start $BACKUP/rollback.config.json && pm2 save; cp -p $BACKUP/nginx-satoshistacks.conf $NGINX_SITE && systemctl reload nginx"

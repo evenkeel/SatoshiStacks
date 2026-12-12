@@ -20,7 +20,8 @@ One real-money currency per running server. `SCRUPLE_ENABLED=true` and
 - **Silo 1000** (`/silo1000`) is the real-money table: blinds 500/1,000 grains,
   buy-in 20,000 to 100,000 grains. 100,000,000 grains are 1 XSL.
 - **Station 100** stays up as a play-money table.
-- `satoshistacks.com/` redirects to `/silo1000`. More tables are added in
+- `satoshistacks.com/` and every other address outside the app redirect to
+  `/silo1000`. The old landing page file stays on the server but is not served. More tables are added in
   `TABLE_CONFIGS` (both `config.js` and the page's `app.js`) and in Nginx.
 - Accounts are held in grains in tables prefixed `xsl_` (`xsl_ledger_entries`,
   `xsl_wallet_credits`, `xsl_account_transfers`, `xsl_deposit_addresses`,
@@ -58,11 +59,12 @@ mine. The design assumes that will be tried:
 
 - **When it is credited.** After the payment has been in this node's mempool
   for `SCRUPLE_INSTANT_DELAY_MS` (10 seconds) with no double-spend proof.
-- **How much.** Any deposit, as long as everything credited early and not yet
-  buried stays under `SCRUPLE_INSTANT_EXPOSURE_CAP_GRAINS`. Left unset, that is
-  the hot-wallet cap, so any deposit the site would accept is instant.
-  `SCRUPLE_INSTANT_DEPOSIT_MAX_GRAINS` can still limit a single deposit; past
-  either limit a deposit waits for confirmations instead.
+- **How much.** Any amount. There is no cap on what a player may hold, deposit
+  or withdraw unless one is set: `SCRUPLE_HOT_WALLET_CAP_GRAINS` pauses new
+  deposits once the site owes that much in total,
+  `SCRUPLE_INSTANT_EXPOSURE_CAP_GRAINS` and `SCRUPLE_INSTANT_DEPOSIT_MAX_GRAINS`
+  make deposits past them wait for confirmations, and
+  `SCRUPLE_MAX_WITHDRAWAL_GRAINS` limits one withdrawal. All default to none.
 - **Nobody is paid out against money that has not arrived.** A withdrawal is
   signed only when CONFIRMED coins cover everything owed. Deposits that are
   credited but still unconfirmed therefore hold every withdrawal back until
@@ -80,13 +82,15 @@ mine. The design assumes that will be tried:
 - **A node that forgets it.** Nodes drop their mempool on restart; the server
   hands the payment back to the network.
 - **A payment that can never arrive** (its coins were spent by something else
-  in a block). If the whole credit is still in the player's account, it is
-  taken back, the operator is told, and that is the end of it. If any of it
-  has moved to a table or another player, nothing is taken: the credit is
-  marked missing, stops counting toward the wallet, no further early credits
-  are made, and the solvency check pauses payments unless the float covers the
-  hole. Players may then hold chips nothing backs, and the house makes that
-  good. The most this can ever be is the exposure cap.
+  in a block). Whatever of that credit is still in the player's account is
+  taken back at once, and more on later passes as it returns from a table.
+  When all of it is back, the operator is told and that is the end of it.
+  Until then the remainder is marked missing, stops counting toward the
+  wallet, no further early credits are made, and the solvency check pauses
+  payments unless the float covers the hole. Chips that other players have
+  already won from it are theirs; nothing backs them, and the house makes
+  that good. That, and the float, is everything such a payment can cost. If
+  the payment turns up after all, what was taken is returned.
 
 **Losing the chips before the deposit confirms** changes nothing. The deposit
 address belongs to the hot wallet, so the coin arrives there whatever happened

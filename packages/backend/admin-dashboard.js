@@ -452,10 +452,12 @@
         const set = m.settings;
         document.getElementById('instantBox').innerHTML = !set ? '<div class="empty-state">Not used in this mode</div>'
           : !set.instantDeposits ? '<div class="empty-state">Switched off: every deposit waits for confirmations.</div>'
-          : `<p class="money-note">Up to ${amount(set.instantDepositMaxGrains)} per deposit, ${amount(set.instantExposureCapGrains)} waiting in total. Larger deposits wait for ${Number(set.depositConfirmations)} confirmations.</p>` + (m.instantCredits.length
+          : `<p class="money-note">${set.instantDepositMaxGrains || set.instantExposureCapGrains
+              ? `Up to ${set.instantDepositMaxGrains ? amount(set.instantDepositMaxGrains) : 'any amount'} per deposit, ${set.instantExposureCapGrains ? amount(set.instantExposureCapGrains) : 'no limit'} waiting in total. Deposits past a limit wait for ${Number(set.depositConfirmations)} confirmations.`
+              : 'Every deposit is credited on arrival, whatever its size.'}</p>` + (m.instantCredits.length
             ? `<table><thead><tr><th>Credited</th><th>Player</th><th>Amount</th><th>State</th><th>Payment</th></tr></thead><tbody>${m.instantCredits.map(i => `<tr>
               <td>${esc(when(i.credited_at))}</td><td>${who(i.user_id)}</td><td>${amount(i.amount)}</td>
-              <td class="${i.missing_since ? 'down' : ''}">${i.missing_since ? `MISSING since ${esc(when(i.missing_since))}` : 'waiting to be buried'}</td>
+              <td class="${i.missing_since ? 'down' : ''}">${i.missing_since ? `MISSING since ${esc(when(i.missing_since))}${i.reclaimed ? `; ${amount(i.reclaimed)} taken back` : ''}` : 'waiting to be buried'}</td>
               <td class="mono" title="${esc(i.txid)}">${shortId(i.txid)}</td></tr>`).join('')}</tbody></table>`
             : '<div class="empty-state">None waiting right now</div>');
       } catch (error) {

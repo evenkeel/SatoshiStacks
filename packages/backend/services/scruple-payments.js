@@ -321,15 +321,15 @@ function createScruplePayments(deps) {
   // ======================= INSTANT DEPOSITS ===============================
 
   const instantRows = () => sql.prepare('SELECT * FROM xsl_instant_credits').all();
-  const instantExposure = () => sql.prepare('SELECT COALESCE(SUM(amount),0) AS t FROM xsl_instant_credits').get().t;
+  const instantExposure = () => sql.prepare('SELECT COALESCE(SUM(amount - reclaimed),0) AS t FROM xsl_instant_credits').get().t;
   const instantMissing = () => sql.prepare('SELECT COUNT(*) AS n FROM xsl_instant_credits WHERE missing_since IS NOT NULL').get().n;
   // May a payment of this size be credited before it confirms? Not while
   // payments are paused, not above the per-deposit limit, not when it would
   // take the unburied total over its cap, and not while an earlier one is missing.
   // The most that may be credited early and not yet buried, and the most in
-  // one deposit. Left unset, both are the hot-wallet cap: any deposit the site
-  // would accept at all is credited on arrival.
-  const instantExposureCap = () => S().instantExposureCapGrains || S().hotWalletCapGrains;
+  // one deposit. Left unset they follow the hot-wallet cap, and with no cap at
+  // all there is no limit: every deposit is credited on arrival.
+  const instantExposureCap = () => S().instantExposureCapGrains || S().hotWalletCapGrains || Infinity;
   const instantDepositMax = () => S().instantDepositMaxGrains || instantExposureCap();
   function instantEligible(amount) {
     if (!S().instantDeposits || breaker.tripped || !depositsEnabled()) return false;
@@ -396,19 +396,35 @@ function createScruplePayments(deps) {
   }
 
   // An early-credited payment whose coins were spent by something else in a
-  // block can never arrive. If the whole credit is still in the player's
-  // account it is taken back and the matter is closed. If any of it has moved
-  // (to a table, to another player), nothing is taken: the credit stays marked
-  // missing, stops counting toward the wallet, and a person decides.
-  function reverseIfUntouched(row) {
+  // block can never arrive. Whatever of that credit is still in the player's
+  // account is taken back, now and on later passes as more of it returns from
+  // a table. Once all of it is back the matter is closed. Until then the rest
+  // stays marked missing and does not count toward the wallet. Nothing is ever
+  // taken from a table or from another player.
+  function reclaim(row) {
     return sql.transaction(() => {
-      if (db.getAccountBalance(row.user_id) < row.amount) return false;
-      const old = db.getLedgerByHash(row.coin_key, 'deposit');
-      if (!old || !db.transitionLedgerStatus(old.id, ['credited', 'settled', 'settled_unseated'], 'expired')) return false;
-      db.debitAccount(row.user_id, db.ACCOUNT, 'deposit_reversed', row.amount);
-      sql.prepare('DELETE FROM xsl_instant_credits WHERE coin_key=?').run(row.coin_key);
-      return true;
+      const already = row.reclaimed || 0;
+      const take = Math.max(0, Math.min(db.getAccountBalance(row.user_id), row.amount - already));
+      if (take > 0) db.debitAccount(row.user_id, db.ACCOUNT, 'deposit_reversed', take);
+      if (already + take >= row.amount) {
+        const old = db.getLedgerByHash(row.coin_key, 'deposit');
+        if (old) db.transitionLedgerStatus(old.id, ['credited', 'settled', 'settled_unseated'], 'expired');
+        sql.prepare('DELETE FROM xsl_instant_credits WHERE coin_key=?').run(row.coin_key);
+        return { take, complete: true };
+      }
+      if (take > 0) sql.prepare('UPDATE xsl_instant_credits SET reclaimed=? WHERE coin_key=?').run(already + take, row.coin_key);
+      return { take, complete: false };
     })();
+  }
+  // The payment turned up after all: give back anything that was taken.
+  function restore(row) {
+    if (!row.reclaimed) return;
+    sql.transaction(() => {
+      db.creditAccount(row.user_id, db.ACCOUNT, 'deposit', row.reclaimed);
+      sql.prepare('UPDATE xsl_instant_credits SET reclaimed=0 WHERE coin_key=?').run(row.coin_key);
+    })();
+    alert(`A Scruple deposit that had gone missing has arrived after all (${row.coin_key}); the ${row.reclaimed} grains taken back were returned to the player.`);
+    row.reclaimed = 0;
   }
 
   // Follow every deposit that was credited early until its coin is buried, and
@@ -418,11 +434,12 @@ function createScruplePayments(deps) {
   // deposit. Must run inside `exclusive`.
   async function trackInstantCredits(snapshot) {
     const forget = row => sql.prepare('DELETE FROM xsl_instant_credits WHERE coin_key=?').run(row.coin_key);
-    const found = row => { if (row.missing_since) sql.prepare('UPDATE xsl_instant_credits SET missing_since=NULL WHERE coin_key=?').run(row.coin_key); };
+    const found = row => { restore(row); if (row.missing_since) sql.prepare('UPDATE xsl_instant_credits SET missing_since=NULL WHERE coin_key=?').run(row.coin_key); };
     let pending = 0;
     for (const row of instantRows()) {
       const coin = snapshot.coins.get(row.coin_key);
       if (coin) { // in a block: counted with the wallet's coins from here on
+        restore(row);
         if (snapshot.height - coin.height + 1 >= S().depositConfirmations) forget(row); else found(row);
         continue;
       }
@@ -461,9 +478,13 @@ function createScruplePayments(deps) {
         try { again = await node.getTx(row.txid); } catch (_) { pending += row.amount; continue; }
         if (again.status !== 'not_found') { pending += row.amount; found(row); continue; }
         // Its coins were spent by another transaction in a block: it is gone for good.
-        if (/already-spent|missing/i.test(String(sent.error)) && reverseIfUntouched(row)) {
-          alert(`A Scruple deposit credited on arrival never arrived (${row.amount} grains, ${row.coin_key}, player ${String(row.user_id).slice(0, 12)}): its coins were spent elsewhere. The credit was still in the account and has been taken back. Nothing was lost.`);
-          continue;
+        if (/already-spent|missing/i.test(String(sent.error))) {
+          const result = reclaim(row);
+          if (result.complete) {
+            alert(`A Scruple deposit credited on arrival never arrived (${row.amount} grains, ${row.coin_key}, player ${String(row.user_id).slice(0, 12)}): its coins were spent elsewhere. The whole credit has been taken back from the account. Nothing was lost.`);
+            continue;
+          }
+          if (result.take > 0) alert(`Took back ${result.take} grains of a Scruple deposit that never arrived (${row.coin_key}); ${row.amount - (row.reclaimed || 0) - result.take} grains of it are no longer in the account.`);
         }
       }
       if (!row.missing_since) {

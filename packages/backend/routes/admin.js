@@ -326,11 +326,12 @@ router.get('/money', (req, res) => {
         hotWalletCapGrains: config.SCRUPLE.hotWalletCapGrains,
         instantDeposits: config.SCRUPLE.instantDeposits,
         // Unset limits fall back to the hot-wallet cap (see config.js).
+        // 0 = no limit.
         instantDepositMaxGrains: config.SCRUPLE.instantDepositMaxGrains || config.SCRUPLE.instantExposureCapGrains || config.SCRUPLE.hotWalletCapGrains,
         instantExposureCapGrains: config.SCRUPLE.instantExposureCapGrains || config.SCRUPLE.hotWalletCapGrains,
       } : null,
       // Deposits credited before they confirmed and not yet buried.
-      instantCredits: scrupleMode ? all('SELECT coin_key, txid, user_id, amount, credited_at, missing_since FROM xsl_instant_credits ORDER BY credited_at DESC') : [],
+      instantCredits: scrupleMode ? all('SELECT coin_key, txid, user_id, amount, credited_at, missing_since, reclaimed FROM xsl_instant_credits ORDER BY credited_at DESC') : [],
       deposits: all(`SELECT id, user_id, amount_sats, payment_hash, status, created_at, settled_at FROM ${T.ledger}
         WHERE direction='deposit' ORDER BY id DESC LIMIT 50`),
       withdrawals: scrupleMode

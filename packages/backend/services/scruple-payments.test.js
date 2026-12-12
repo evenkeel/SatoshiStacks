@@ -1101,3 +1101,76 @@ test('a player who loses every chip before the deposit confirms has no claim; th
   assert.equal(status.ok, true);
   assert.equal(ctx.payments.breakerState().tripped, false);
 });
+
+// ============================== no cap on balances =========================
+
+const NO_CAP = { ...ALL_INSTANT, hotWalletCapGrains: 0, maxWithdrawalGrains: 0 };
+
+test('with no cap a player can deposit, hold and withdraw whole Scruples', async () => {
+  const ctx = setup({ scruple: NO_CAP });
+  const { address } = await ctx.payments.getDepositAddress({ userId: 'alice' });
+  ctx.w.pay(sha(address), 300000000); // 3 XSL
+  await ctx.payments.maintain(); ctx.tick(11000); await ctx.payments.maintain();
+  assert.equal(db.getAccountBalance('alice'), 300000000, 'credited on arrival, whatever the size');
+  assert.equal(ctx.payments.depositsEnabled(), true, 'holding a lot does not pause deposits');
+  const bob = await ctx.payments.getDepositAddress({ userId: 'bob' });
+  assert.match(bob.address, /^dxsl1/);
+  ctx.w.mine(2); await ctx.payments.maintain();
+  const out = await ctx.payments.requestWithdrawal({ userId: 'alice', address: PLAYER_WALLET, amount: 250000000, requestId: rid() });
+  assert.equal(out.netGrains, 249999000);
+  assert.match(out.txid, /^[0-9a-f]{64}$/);
+  ctx.w.mine(2); const status = await ctx.payments.maintain();
+  assert.deepEqual([status.ok, status.owedGrains], [true, 50000000]);
+  assert.equal(ctx.alerts.filter(m => /cap/.test(m)).length, 0);
+});
+
+test('a deposit that never arrives is taken back from the account as far as it goes, and the rest when it returns from the table', async () => {
+  const ctx = setup({ scruple: NO_CAP });
+  const { address } = await ctx.payments.getDepositAddress({ userId: 'mallory' });
+  const key = ctx.w.pay(sha(address), 300000);
+  await ctx.payments.maintain(); ctx.tick(11000); await ctx.payments.maintain();
+  ctx.payments.buyInFromAccount({ userId: 'mallory', tableId: 'silo1000', amountSats: 100000 }); // 200,000 stays in the account
+  if (ctx.game.handStartTimeout) { clearTimeout(ctx.game.handStartTimeout); ctx.game.handStartTimeout = null; }
+
+  ctx.w.doubleSpend(key);
+  let status = await ctx.payments.maintain();
+  assert.equal(db.getAccountBalance('mallory'), 0, 'what was still in the account is taken back at once');
+  assert.deepEqual([status.instantMissing, status.instantExposureGrains, status.owedGrains, status.walletGrains], [1, 100000, 100000, 0]);
+  assert.ok(ctx.alerts.some(m => /Took back 200000 grains/.test(m)));
+  assert.equal(db.getLedgerByHash(key, 'deposit').status, 'credited', 'not closed while part of it is still out');
+  await ctx.payments.maintain();
+  assert.equal(ctx.payments.breakerState().tripped, true, 'the 100,000 at the table is backed by nothing');
+
+  // The chips come back from the table: the rest is taken back and the matter closes.
+  ctx.payments.returnStackToAccount({ userId: 'mallory', tableId: 'silo1000' });
+  ctx.payments.resetBreaker();
+  status = await ctx.payments.maintain();
+  assert.equal(db.getAccountBalance('mallory'), 0);
+  assert.equal(db.getLedgerByHash(key, 'deposit').status, 'expired');
+  assert.deepEqual([status.ok, status.instantMissing, status.instantExposureGrains, status.owedGrains], [true, 0, 0, 0]);
+  const books = ctx.payments.booksReport();
+  assert.deepEqual([books.received, books.owed, books.differenceSats, books.accounts.length], [0, 0, 0, 0]);
+  await ctx.payments.maintain();
+  assert.equal(ctx.payments.breakerState().tripped, false);
+});
+
+test('if a deposit that was taken back arrives after all, the player gets it back in full', async () => {
+  const ctx = setup({ scruple: NO_CAP });
+  const { address } = await ctx.payments.getDepositAddress({ userId: 'alice' });
+  const key = ctx.w.pay(sha(address), 300000);
+  await ctx.payments.maintain(); ctx.tick(11000); await ctx.payments.maintain();
+  ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'silo1000', amountSats: 100000 });
+  if (ctx.game.handStartTimeout) { clearTimeout(ctx.game.handStartTimeout); ctx.game.handStartTimeout = null; }
+  ctx.w.doubleSpend(key);
+  await ctx.payments.maintain();
+  assert.equal(db.getAccountBalance('alice'), 0);
+  // A reorganisation brings the payment back, confirmed.
+  const tx = ctx.w.byId.get(key.split(':')[0]);
+  tx.ext.forEach(e => ctx.w.chainSpent.delete(e));
+  ctx.w.mempool.set(tx.txid, tx); ctx.w.mine(2);
+  ctx.payments.resetBreaker();
+  const status = await ctx.payments.maintain();
+  assert.equal(db.getAccountBalance('alice'), 200000, 'what was taken is returned');
+  assert.deepEqual([status.ok, status.instantMissing, status.walletGrains, status.owedGrains], [true, 0, 300000, 300000]);
+  assert.equal(ctx.payments.booksReport().differenceSats, 0);
+});

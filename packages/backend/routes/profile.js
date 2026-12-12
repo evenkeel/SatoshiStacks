@@ -7,7 +7,11 @@ const {forwarder,parseAddress} = require('../services/lightning-address');
 const DOMAIN = 'satoshistacks.com';
 const IDENTIFIER_PRICE_SATS = 10000;
 // Preserve the existing site identifier and prevent impersonation of staff.
-const IDENTIFIERS = { allen: '8a3a9236d0eae6bc92eb17782d57e828a01f03cd28d3c68297c7e19d374b9419' };
+const IDENTIFIERS = {
+  allen: '8a3a9236d0eae6bc92eb17782d57e828a01f03cd28d3c68297c7e19d374b9419',
+  // The site's admin account, used to post about the site (hootie@satoshistacks.com).
+  hootie: '75362e9c696a9c90f14197d38e613ab62d516a6fcb792f6ed5d8335f492c94ff',
+};
 const RESERVED = new Set(['_', 'admin', 'administrator', 'support', 'help', 'security', 'root', 'postmaster', 'abuse', 'satoshistacks', 'satoshi-stacks', 'www', 'api', 'nostr', ...Object.keys(IDENTIFIERS)]);
 const validName = name => typeof name === 'string' && /^[a-z0-9][a-z0-9_-]{2,29}$/.test(name) && !RESERVED.has(name);
 function nip05Lookup(req, res) {
