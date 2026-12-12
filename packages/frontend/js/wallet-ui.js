@@ -11,6 +11,20 @@
   const prefix = network => ({mainnet:'xsl1', testnet:'txsl1', devnet:'dxsl1'})[network] || 'xsl1';
   const shortId = id => `${String(id).slice(0,8)}…${String(id).slice(-6)}`;
 
+  // Which account this is, in the terms a player recognises: their Nostr name,
+  // their name@site identifier if they have one, and their npub. Shown on every
+  // screen where money moves in or out.
+  function identityHTML(account, userId) {
+    const npub = typeof account?.npub === 'string' && /^npub1[0-9a-z]{20,}$/.test(account.npub) ? account.npub : '';
+    if (!npub && !userId) return '';
+    const short = npub ? `${npub.slice(0, 13)}…${npub.slice(-8)}` : `${String(userId).slice(0, 8)}…${String(userId).slice(-8)}`;
+    return `<div class="wallet-identity" role="group" aria-label="The account you are signed in as">
+      <span class="wallet-identity-label">Signed in as</span>
+      ${account?.name ? `<strong class="wallet-identity-name">${esc(account.name)}</strong>` : ''}
+      ${account?.nip05 ? `<span class="wallet-identity-nip05">${esc(account.nip05)}</span>` : ''}
+      <span class="wallet-identity-npub" title="${esc(npub || userId)}">${esc(short)}</span>
+    </div>`;
+  }
   // What a Scruple deposit screen shows: the player's own address and anything on its way.
   function incomingHTML(scruple) {
     const incoming = scruple?.incoming || [];
@@ -21,8 +35,9 @@
   function depositHTML(scruple, neededGrains) {
     const confirmations = Number(scruple.depositConfirmations) || 2;
     let body = '';
+    body += identityHTML(scruple.account);
     if (neededGrains > 0) body += `<p class="wallet-status" role="status">You need ${gr(neededGrains)} more for that buy-in.</p>`;
-    body += `<p class="wallet-status">Send Scruple (XSL) to your personal address below. It is yours for good; you can use it again.</p>`
+    body += `<p class="wallet-status">Send Scruple (XSL) to the address below. It belongs to this account alone: whatever arrives there is credited to the account shown above. It is yours for good; you can use it again.</p>`
       + `<div class="wallet-qr" id="scrupleDepositQR"></div>`
       + `<p class="wallet-address" id="scrupleDepositAddress">${esc(scruple.depositAddress)}</p>`
       + `<button class="wallet-btn" data-action="copy-scruple-address">Copy address</button>`
@@ -50,7 +65,7 @@
       ready: 'Scruple payments are connected.',
     }[state.lightningStatus];
     let body = `<p class="wallet-amount wallet-balance-card">Available account balance<br><b class="wallet-balance">${gr(available)}</b><br><span class="wallet-balance-coins">${amounts.coins(available)}</span></p>`;
-    if (state.userId) body += `<p class="wallet-status wallet-account-id">Nostr account · ${esc(state.userId.slice(0,8))}…${esc(state.userId.slice(-8))}</p>`;
+    body += identityHTML(state.account, state.userId);
     if (connection) body += `<p class="wallet-status wallet-connection is-${esc(state.lightningStatus)}" role="status">${connection}</p>`;
     if (state.lightningStatus === 'disabled') body += '<a class="wallet-btn" href="/">Go to the Scruple table</a>';
     else {
@@ -94,7 +109,7 @@
       ready: 'Lightning payments are connected.',
     }[state.lightningStatus];
     let body = `<p class="wallet-amount wallet-balance-card">Available account balance<br><b class="wallet-balance">${fmt(state.availableSats)}</b></p>`;
-    if (state.userId) body += `<p class="wallet-status wallet-account-id">Nostr account · ${esc(state.userId.slice(0,8))}…${esc(state.userId.slice(-8))}</p>`;
+    body += identityHTML(state.account, state.userId);
     if (connection) body += `<p class="wallet-status wallet-connection is-${esc(state.lightningStatus)}" role="status">${connection}</p>`;
     body += `<ul class="wallet-history" aria-label="Funds summary"><li><span>At this table</span><span>${fmt(state.tableStackSats || 0)}</span></li><li><span>Pending withdrawals</span><span>${fmt(reservedSats)}</span></li></ul>`;
     if (state.deposits?.some(row=>row.status==='pending' && !row.bolt11)) body += '<p class="wallet-status" role="status">We are checking your deposit invoice. Retry the deposit request to recover the same invoice. Your existing balance is unchanged.</p>';
@@ -123,7 +138,7 @@
     body += '<p class="wallet-status wallet-custody">SatoshiStacks holds this bitcoin for you. Keep access to your Nostr signing key; it controls access to this account.</p>';
     return body + '<button class="login-back-btn" data-action="refresh-cashout">Refresh balance</button>';
   }
-  const api = { cashoutHTML, depositHTML, incomingHTML };
+  const api = { cashoutHTML, depositHTML, incomingHTML, identityHTML };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.StacksWalletUI = api;
 })(typeof window !== 'undefined' ? window : globalThis);
