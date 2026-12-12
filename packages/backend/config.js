@@ -62,6 +62,16 @@ const SCRUPLE = {
   tellerPath: process.env.SCRUPLE_TELLER_PATH || null,   // scruple-teller binary
   // Blocks a deposit must be buried under before it is credited (1 = first block).
   depositConfirmations: integerSetting('SCRUPLE_DEPOSIT_CONFIRMATIONS', 2, 1, 1000),
+  // Small deposits are credited as soon as the node has held them in its
+  // mempool for a few seconds with no competing transaction. Scruple's mempool
+  // rules (first-seen, output-preserving fee bumps, double-spend proofs) stop an
+  // ordinary sender from taking such a payment back; a miner still can, by
+  // putting a conflicting payment straight into a block. The two limits below
+  // bound what that could ever cost: one deposit, and all unburied ones together.
+  instantDeposits: process.env.SCRUPLE_INSTANT_DEPOSITS !== 'false',
+  instantDepositMaxGrains: integerSetting('SCRUPLE_INSTANT_DEPOSIT_MAX_GRAINS', 200000, 0),
+  instantExposureCapGrains: integerSetting('SCRUPLE_INSTANT_EXPOSURE_CAP_GRAINS', 1000000, 0),
+  instantDelayMs: integerSetting('SCRUPLE_INSTANT_DELAY_MS', 10000, 0, 600000),
   // Blocks after which a withdrawal is final. Until then it is re-sent if the network drops it.
   withdrawalConfirmations: integerSetting('SCRUPLE_WITHDRAWAL_CONFIRMATIONS', 2, 1, 1000),
   // A coin pays a withdrawal only once it is this deep in the chain.
@@ -75,6 +85,10 @@ const SCRUPLE = {
   // hot wallet never shrinks below what players are owed.
   withdrawalFeeGrains: integerSetting('SCRUPLE_WITHDRAWAL_FEE_GRAINS', 1000, 0),
   feeRate: integerSetting('SCRUPLE_FEE_RATE', 1, 1, 1000), // grains per byte
+  // House rake on the real-money table: this many hundredths of a percent of
+  // each pot that sees a flop, never more than the cap. 100 = 1%.
+  rakeBps: integerSetting('SCRUPLE_RAKE_BPS', 100, 0, 1000),
+  rakeCapGrains: integerSetting('SCRUPLE_RAKE_CAP_GRAINS', 3000, 0),
   pollMs: integerSetting('SCRUPLE_POLL_MS', 10000, 500, 600000),
   rpcTimeoutMs: integerSetting('SCRUPLE_RPC_TIMEOUT_MS', 10000, 100, 60000),
   tellerTimeoutMs: integerSetting('SCRUPLE_TELLER_TIMEOUT_MS', 120000, 1000, 600000),
@@ -188,14 +202,20 @@ module.exports = {
       smallBlind: 50, bigBlind: 100, minBuyin: 5000, maxBuyin: 10000,
       mode: 'open', minPlayersToStart: 2, realMoney: true, currency: 'sats',
     },
-    // Scruple table: every amount is in grains (100,000,000 grains = 1 XSL).
-    scruple1000: {
-      id: 'scruple1000', route: '/scruple', name: 'Scruple 1000', emoji: '',
+    // Scruple tables ("silos"): every amount is in grains (100,000,000 grains =
+    // 1 XSL). The number in the name is the big blind.
+    silo1000: {
+      id: 'silo1000', route: '/silo1000', name: 'Silo 1000', emoji: '',
       smallBlind: 500, bigBlind: 1000, minBuyin: 20000, maxBuyin: 100000,
       mode: 'open', minPlayersToStart: 2, realMoney: true, currency: 'grains',
     },
   }),
-  DEFAULT_TABLE: SCRUPLE_ENABLED ? 'scruple1000' : 'station100',
+  DEFAULT_TABLE: SCRUPLE_ENABLED ? 'silo1000' : 'station100',
+  // The rake a table takes. Only a table playing for real Scruple is raked.
+  tableRake(tableId) {
+    return this.SCRUPLE_ENABLED && this.isRealMoney(tableId)
+      ? { bps: this.SCRUPLE.rakeBps, cap: this.SCRUPLE.rakeCapGrains } : { bps: 0, cap: 0 };
+  },
 
   // Anti-rathole
   RATHOLE_WINDOW_MS: 2 * 60 * 60 * 1000, // 2 hours

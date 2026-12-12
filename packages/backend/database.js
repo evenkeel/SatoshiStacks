@@ -129,6 +129,33 @@ function createScrupleSchema() {
       confirmed_height   INTEGER,
       last_error         TEXT
     );
+    -- Deposits credited while still unconfirmed. A row stays until its coin is
+    -- buried; the rows together are the site's unconfirmed exposure. tx_hex is
+    -- kept so the payment can be handed back to the network if a node drops it.
+    CREATE TABLE IF NOT EXISTS xsl_instant_credits (
+      coin_key      TEXT PRIMARY KEY,
+      txid          TEXT NOT NULL,
+      user_id       TEXT NOT NULL,
+      amount        INTEGER NOT NULL CHECK(amount > 0),
+      tx_hex        TEXT,
+      credited_at   INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+      missing_since INTEGER
+    );
+    -- The house's share of each raked pot, written in the same transaction as
+    -- the hand and the table snapshot that already reflects it.
+    CREATE TABLE IF NOT EXISTS xsl_rake (
+      hand_id    TEXT PRIMARY KEY,
+      table_id   TEXT NOT NULL,
+      amount     INTEGER NOT NULL CHECK(amount > 0),
+      pot_total  INTEGER NOT NULL,
+      created_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+    );
+    -- Small facts that must survive a restart (a tripped circuit breaker).
+    CREATE TABLE IF NOT EXISTS xsl_state (
+      key        TEXT PRIMARY KEY,
+      value      TEXT NOT NULL,
+      updated_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+    );
   `);
 }
 
@@ -904,6 +931,13 @@ const settleHandTx = db.transaction((handData, playerUpdates, tableSnapshot) => 
 
   db.prepare('UPDATE hands SET events = ? WHERE hand_id = ?').run(JSON.stringify(handData.events || []), handData.hand_id);
 
+  // The house's share of a real-Scruple pot. It left the players' stacks in the
+  // snapshot saved below, so it is recorded here or not at all.
+  if (MONEY_PREFIX && handData.real_money && handData.rake > 0) {
+    db.prepare('INSERT INTO xsl_rake(hand_id,table_id,amount,pot_total,created_at) VALUES(?,?,?,?,?)')
+      .run(handData.hand_id, handData.table_id, handData.rake, handData.pot_total, handData.completed_at);
+  }
+
   // 2. Insert hand_players records
   const insertPlayer = db.prepare(`
     INSERT INTO hand_players (
@@ -1169,6 +1203,11 @@ function sumIdentifierRevenue() {
   if (MONEY_PREFIX) return 0;
   return db.prepare('SELECT COALESCE(SUM(amount_sats),0) AS t FROM identifier_purchases').get().t;
 }
+// Grains the house has taken as rake: no longer owed to anyone.
+function sumRake() {
+  if (!MONEY_PREFIX) return 0;
+  return db.prepare('SELECT COALESCE(SUM(amount),0) AS t FROM xsl_rake').get().t;
+}
 // Accounts whose balance differs from the sum of their recorded transfers.
 // Positive diffSats = the balance holds sats its history cannot explain.
 const ACCOUNT_CREDIT_KINDS = ['deposit', 'recovered_credit', 'table_cashout', 'withdrawal_refunded'];
@@ -1348,6 +1387,7 @@ module.exports = {
   sumSucceededWithdrawals,
   sumDepositsReceived,
   sumIdentifierRevenue,
+  sumRake,
   accountHistoryMismatches,
   sumHeldDeposits,
   getRecentLedger,

@@ -102,6 +102,21 @@ test('deposits still confirming are listed with their progress', () => {
   assert.equal(incomingHTML(scruple), '');
 });
 
+test('fast deposits are explained, and a payment about to be credited says so', () => {
+  const html = depositHTML({...scruple, instantDepositMaxGrains: 200000}, 0);
+  assert.match(html, /Deposits up to 200,000\sgr are credited within seconds/);
+  assert.match(html, /Larger ones are credited after 2 confirmations/);
+  assert.doesNotMatch(depositHTML(scruple, 0), /within seconds/);
+  const waiting = incomingHTML({...scruple, incoming:[{amountGrains:50000, confirmations:0, required:2, instant:true}, {amountGrains:900000, confirmations:0, required:2, instant:false}]});
+  assert.match(waiting, /arriving, a few seconds/);
+  assert.match(waiting, /0 of 2 confirmations/);
+});
+
+test('the Scruple account view crosses out the old name', () => {
+  const html = cashoutHTML(ready);
+  assert.match(html, /<s class="brand-old">Satoshi<\/s><span class="brand-new">Scruple<\/span>Stacks holds this Scruple for you/);
+});
+
 test('the Lightning account view is unchanged when the rail is not Scruple', () => {
   const html = cashoutHTML({withdrawalsEnabled:true, availableSats:500});
   assert.match(html, /₿\s500/);

@@ -17,10 +17,11 @@ what to do when something sticks. Lightning is unchanged and described in
 One real-money currency per running server. `SCRUPLE_ENABLED=true` and
 `REALMONEY_ENABLED=true` together stop the server at startup. In Scruple mode:
 
-- **Scruple 1000** (`/scruple`) is the real-money table: blinds 500/1,000 grains,
+- **Silo 1000** (`/silo1000`) is the real-money table: blinds 500/1,000 grains,
   buy-in 20,000 to 100,000 grains. 100,000,000 grains are 1 XSL.
 - **Station 100** stays up as a play-money table.
-- `satoshistacks.com/` redirects to `/scruple`.
+- `satoshistacks.com/` redirects to `/silo1000`. More tables are added in
+  `TABLE_CONFIGS` (both `config.js` and the page's `app.js`) and in Nginx.
 - Accounts are held in grains in tables prefixed `xsl_` (`xsl_ledger_entries`,
   `xsl_wallet_credits`, `xsl_account_transfers`, `xsl_deposit_addresses`,
   `xsl_withdrawal_txs`). The Lightning tables are not read or written, so sats
@@ -44,6 +45,51 @@ address and the deposit button. It cannot stop someone paying an address they
 already have, and such a payment is still credited (the coins did arrive). The
 cap therefore limits how much is invited in, not what can arrive; keep it low
 and watch `owedGrains`.
+
+### Instant deposits
+
+Waiting ten minutes to sit down is a poor welcome, so a small deposit is
+credited before it confirms. Scruple is built for this: nodes keep the first
+version of a payment they see, a fee bump must leave every recipient's output
+intact, and a node that sees a conflicting payment broadcasts a proof of it.
+An ordinary sender therefore cannot pull a payment back. A miner can, by
+putting a conflicting payment straight into a block they mine, so the feature
+is bounded rather than trusted:
+
+- Only a deposit of at most `SCRUPLE_INSTANT_DEPOSIT_MAX_GRAINS` (200,000) is
+  credited early, after it has been in this node's mempool for
+  `SCRUPLE_INSTANT_DELAY_MS` (10 seconds) with no double-spend proof.
+- Everything credited early and not yet buried counts against
+  `SCRUPLE_INSTANT_EXPOSURE_CAP_GRAINS` (1,000,000). Past that, deposits wait
+  for confirmations. That cap is the most a miner could take.
+- A player cannot withdraw while one of their deposits is still unburied.
+  (Chips can still be lost to another player, which is why the cap exists.)
+- Each early credit is kept in `xsl_instant_credits` with the signed payment.
+  While it waits it counts toward the wallet. If the node forgets it (nodes
+  drop their mempool on restart) the server hands it back to the network. If
+  it is truly gone, it stops counting, the operator is alerted, no further
+  early credits are made, and the solvency check pauses payments unless the
+  wallet's spare grains cover the hole.
+
+To clear a lost early credit: top the wallet up by that amount (or accept the
+loss out of the spare), then delete its row from `xsl_instant_credits` and
+resume payments from the admin page. `SCRUPLE_INSTANT_DEPOSITS=false` turns the
+whole feature off.
+
+## Rake
+
+The real-Scruple table takes `SCRUPLE_RAKE_BPS` (100 = 1%) of each pot that
+sees a flop, at most `SCRUPLE_RAKE_CAP_GRAINS` (3,000) a hand. A hand that ends
+before the flop is not raked, and a bet nobody called is returned before the
+rake is worked out. With side pots, each pot pays its share. The amount is
+written to `xsl_rake` in the same transaction as the hand and the table
+snapshot, and the hand history shows it (`Total pot 2000 | Rake 20`). Players
+see the rate in the table menu.
+
+Rake is not paid out anywhere: it stops being owed to players, so it shows up
+as spare grains in the hot wallet (`surplusGrains`). Moving it out is a manual
+payment from the hot wallet to your own address, made on the server with the
+wallet's own tools while the site is paused. Leave enough behind for the float.
 
 ## Withdrawals
 
@@ -95,16 +141,39 @@ Each pass (every `SCRUPLE_POLL_MS`):
 - **Books.** What players are owed must equal deposits credited minus
   withdrawals paid. Grains that no deposit explains, twice in a row, trip the
   breaker.
-- **Breaker.** Pauses deposits, withdrawals and buy-ins until a restart and
-  alerts the operator. Balances stay recorded.
+- **Breaker.** Pauses deposits, withdrawals and buy-ins and alerts the
+  operator. Balances stay recorded. It is saved in the database, so a restart
+  does not clear it; only **Resume payments** on the admin page does.
+- **Before signing.** No new withdrawal is signed on a view of the chain where
+  the wallet is short or the books do not balance, even before the breaker
+  has tripped.
+- **Unspendable coins.** A coin sent to one of the wallet's addresses in a form
+  its keys cannot spend (a multisig-type output at the same hash) is neither
+  credited nor counted.
 
 `/health` returns 503 until the node and wallet answer. One failed pass is
 tolerated; the cashier closes on the second.
 
-`GET /api/admin/wallet` (header `x-admin-token`) shows `currency`, the `books`
-figures, the breaker, and a `scruple` section: settings, the last wallet status
-(`walletGrains`, `owedGrains`, `surplusGrains`), the number of deposit addresses,
-and the 50 most recent withdrawals with their transaction ids.
+### The admin page
+
+`https://<site>/admin` asks for the admin token (`ADMIN_TOKEN` in the server's
+`.env`) and keeps it only in the page's memory. Nothing on the public site
+links to it and it holds no data of its own: everything comes from
+`/api/admin/*`, which answers 401 without the token and is rate-limited.
+
+- **Money**: whether the wallet covers what players are owed, the books, rake
+  earned (24 hours, 7 days, all time), recent deposits and withdrawals with
+  their transaction ids, early-credited deposits still unburied, and the
+  **Resume payments** button when the breaker has tripped.
+- **Accounts**: every player who has held money, with balance, chips at tables,
+  withdrawals on their way, totals in and out, and whether they are up or down.
+  **Details** shows one player's full history and deposit address.
+- **Players**, **IP Bans**, **Abuse Log**, **Active Tables**, **Hand History**:
+  as before.
+
+The same data is available as JSON: `GET /api/admin/money`,
+`/api/admin/accounts`, `/api/admin/accounts/<player id>` and
+`/api/admin/wallet` (header `x-admin-token`).
 
 Set `ALERT_NTFY_URL` or `ALERT_NOSTR_NPUB`. Without one, alerts only reach the log.
 
@@ -128,9 +197,9 @@ Set `ALERT_NTFY_URL` or `ALERT_NOSTR_NPUB`. Without one, alerts only reach the l
 4. **Settings.** Fill the Scruple section of `.env` (see `.env.example`). Set
    `REALMONEY_ENABLED=false`, an explicit `CORS_ORIGIN`, the two caps and an
    alert channel.
-5. **Nginx.** `/scruple` must proxy to the app like `/station100`, and
-   `location = /` should redirect to `/scruple`. `nginx-live.conf` shows both.
-6. **Check.** `/health` is 200, `/api/tables` shows `scruple1000` with
+5. **Nginx.** `/silo1000` must proxy to the app like `/station100`, and
+   `location = /` should redirect to `/silo1000`. `nginx-live.conf` shows both.
+6. **Check.** `/health` is 200, `/api/tables` shows `silo1000` with
    `depositsEnabled: true`, and the admin wallet view shows `status.ok: true`.
 7. **Float and first deposit.** Send the float, then make one small deposit and
    one small withdrawal yourself before telling anyone.
@@ -154,8 +223,9 @@ believe the grains are still owed.
   will not do this itself, because guessing wrong pays twice.
 - **A withdrawal shows `reserved` with no transaction id.** It is waiting for a
   usable coin or for a float (see above). Check the alert text.
-- **The breaker tripped.** Read the alert and the admin view. Do not restart to
-  clear it until the difference is explained.
+- **The breaker tripped.** Read the alert and the admin page. Resume payments
+  only once the difference is explained; restarting does not clear it.
+- **"A deposit credited on arrival has disappeared".** See Instant deposits.
 - **The node restarted.** Nothing to do. The cookie is re-read on the next call.
 - **Going back to play money or Lightning.** Empty the table first. With grains
   still on a table snapshot, the server refuses to start in another mode rather
@@ -165,14 +235,19 @@ believe the grains are still owed.
 ## Rehearsal that was run (2026-12-12)
 
 On a private devnet with test coins: two signed-in players each received a
-personal address; payments from an outside wallet were shown at 1 confirmation
-and credited at 2; both bought in for 100,000 grains, played hands at 500/1,000
-with chips conserved, and returned their stacks; three withdrawals (one sent at
-once, two queued behind the only usable coin) all confirmed; refused requests
-(wrong network address, own deposit address, below minimum, above balance) moved
-nothing; a repeated request id returned the same payment. At the end players
-were owed 0, the books difference was 0, and the hot wallet held exactly the
-fees collected minus the miner fees paid. The helper's fee rules were exercised
+personal address. One transaction paid 150,000 grains to the first and 300,000
+to the second: the first was credited within seconds with no block mined, and
+could not withdraw until it was buried; the second was shown at 0 and 1
+confirmations and credited at 2. Both bought in for 100,000 grains and played
+three hands at 500/1,000; each raked hand paid exactly 1% of its pot, and the
+players' chips plus the rake always equalled what they sat down with. They
+returned their stacks; three withdrawals (one sent at once, two queued behind
+the only usable coin) all confirmed. Refused requests (wrong network address,
+the site's own deposit address, an address without a checksum, below minimum,
+above balance) moved nothing; a repeated request id returned the same payment.
+At the end players were owed 0, the books difference was 0 with the rake shown
+as house income, and the admin accounts view showed the two players down, between
+them, exactly the rake. The helper's fee rules were exercised
 separately (too-small leftover, fee above the limit, a second coin added to keep
 the change, repeated and mismatched references).
 

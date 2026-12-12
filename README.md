@@ -9,12 +9,19 @@ Table: [satoshistacks.com/station100](https://satoshistacks.com/station100).
 The site can run on [Scruple](https://scruple.money) (XSL) instead of Lightning.
 With `SCRUPLE_ENABLED=true`:
 
-- **Scruple 1000** at `/scruple` is the real-money table: blinds 500/1,000
+- **Silo 1000** at `/silo1000` is the real-money table: blinds 500/1,000
   grains, buy-in 20,000 to 100,000 grains (100,000,000 grains are 1 XSL). The
   site's home page redirects to it.
-- Deposits go to a personal on-chain address and are credited after two
-  confirmations. Withdrawals go to any Scruple address the player enters, less a
-  flat 1,000-grain fee, and are final after two confirmations.
+- Deposits go to a personal on-chain address. Up to 200,000 grains are credited
+  within seconds of being sent; larger deposits after two confirmations.
+  Withdrawals go to any Scruple address the player enters, less a flat
+  1,000-grain fee, and are final after two confirmations.
+- The house takes a rake of 1% of each pot that sees a flop, at most 3,000
+  grains a hand. Nothing is taken from a hand that ends before the flop.
+- On a Scruple site the page is served with the old name crossed out
+  ("~~Satoshi~~ Scruple Stacks"). The files and the Lightning-mode page are unchanged.
+- `/admin` (admin token) shows the wallet against what players are owed, the
+  books, rake income, every account, and each deposit and withdrawal.
 - Station 100 stays open as a play-money table. Accounts hold grains; the
   Lightning ledger is kept in its own tables and is not touched.
 - Username purchases (priced in sats) are not offered.

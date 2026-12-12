@@ -16,7 +16,7 @@
     const incoming = scruple?.incoming || [];
     if (!incoming.length) return '';
     return `<h2 class="wallet-history-title">Deposits on their way</h2><ul class="wallet-history">${incoming.map(row =>
-      `<li><span>${gr(row.amountGrains)}</span><span>${Math.min(Number(row.confirmations) || 0, Number(row.required) || 0)} of ${Number(row.required) || 0} confirmations</span></li>`).join('')}</ul>`;
+      `<li><span>${gr(row.amountGrains)}</span><span>${row.instant ? 'arriving, a few seconds' : `${Math.min(Number(row.confirmations) || 0, Number(row.required) || 0)} of ${Number(row.required) || 0} confirmations`}</span></li>`).join('')}</ul>`;
   }
   function depositHTML(scruple, neededGrains) {
     const confirmations = Number(scruple.depositConfirmations) || 2;
@@ -26,7 +26,9 @@
       + `<div class="wallet-qr" id="scrupleDepositQR"></div>`
       + `<p class="wallet-address" id="scrupleDepositAddress">${esc(scruple.depositAddress)}</p>`
       + `<button class="wallet-btn" data-action="copy-scruple-address">Copy address</button>`
-      + `<p class="wallet-status">Your account is credited after ${confirmations} confirmation${confirmations === 1 ? '' : 's'}, about ${confirmations * 5} minutes. Smallest deposit: ${gr(scruple.minDepositGrains || 5000)}. 1 XSL is ${gr(100000000)}.</p>`
+      + `<p class="wallet-status">${Number(scruple.instantDepositMaxGrains) > 0
+          ? `Deposits up to ${gr(scruple.instantDepositMaxGrains)} are credited within seconds. Larger ones are credited after ${confirmations} confirmation${confirmations === 1 ? '' : 's'}, about ${confirmations * 5} minutes.`
+          : `Your account is credited after ${confirmations} confirmation${confirmations === 1 ? '' : 's'}, about ${confirmations * 5} minutes.`} Smallest deposit: ${gr(scruple.minDepositGrains || 5000)}. 1 XSL is ${gr(100000000)}.</p>`
       + `<p class="wallet-status wallet-custody">Send only Scruple on the ${esc(scruple.network || 'mainnet')} network. Anything else sent to this address is lost.</p>`
       + `<div id="scrupleIncoming">${incomingHTML(scruple)}</div>`;
     return body + '<button class="login-back-btn" data-action="refresh-cashout">Back to account</button>';
@@ -48,7 +50,7 @@
     let body = `<p class="wallet-amount wallet-balance-card">Available account balance<br><b class="wallet-balance">${gr(available)}</b><br><span class="wallet-balance-coins">${amounts.coins(available)}</span></p>`;
     if (state.userId) body += `<p class="wallet-status wallet-account-id">Nostr account · ${esc(state.userId.slice(0,8))}…${esc(state.userId.slice(-8))}</p>`;
     if (connection) body += `<p class="wallet-status wallet-connection is-${esc(state.lightningStatus)}" role="status">${connection}</p>`;
-    if (state.lightningStatus === 'disabled') body += '<a class="wallet-btn" href="/scruple">Go to the Scruple table</a>';
+    if (state.lightningStatus === 'disabled') body += '<a class="wallet-btn" href="/">Go to the Scruple table</a>';
     else {
       body += `<ul class="wallet-history" aria-label="Funds summary"><li><span>At this table</span><span>${gr(state.tableStackSats || 0)}</span></li><li><span>Pending withdrawals</span><span>${gr(reserved)}</span></li></ul>`;
       body += incomingHTML(s);
@@ -74,7 +76,7 @@
     if (history.length) body += `<h2 class="wallet-history-title">Recent withdrawals</h2><ul class="wallet-history">${history.map(p=>`<li><span>${gr(p.amount_sats)}${p.txid ? `<br><small class="wallet-txid" title="${esc(p.txid)}">tx ${esc(shortId(p.txid))}</small>` : ''}</span><span>${esc(sent(p))}</span></li>`).join('')}</ul>`;
     if (state.transfers?.length) body += `<h2 class="wallet-history-title">Account activity</h2><ul class="wallet-history">${state.transfers.map(t => `<li><span>${esc(transferNames[t.kind] || t.kind)}</span><span>${gr(t.amount_sats)}</span></li>`).join('')}</ul>`;
     if (!state.transfers?.length && !history.length && !(s.incoming || []).length) body += '<p class="wallet-status">No account activity yet.</p>';
-    body += '<p class="wallet-status wallet-custody">SatoshiStacks holds this Scruple for you. Keep access to your Nostr signing key; it controls access to this account.</p>';
+    body += '<p class="wallet-status wallet-custody"><s class="brand-old">Satoshi</s><span class="brand-new">Scruple</span>Stacks holds this Scruple for you. Keep access to your Nostr signing key; it controls access to this account.</p>';
     return body + '<button class="login-back-btn" data-action="refresh-cashout">Refresh balance</button>';
   }
 

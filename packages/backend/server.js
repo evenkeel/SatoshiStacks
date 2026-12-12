@@ -6,6 +6,7 @@
 const express = require('express');
 const http = require('http');
 const path = require('path');
+const fs = require('fs');
 const helmet = require('helmet');
 const { Server } = require('socket.io');
 
@@ -140,8 +141,21 @@ app.use(express.json({ limit: '16kb' }));
 
 // Table routes — all serve the same SPA, JS reads URL to determine table
 const TABLE_ROUTES = Object.values(config.TABLE_CONFIGS).map(t => t.route);
+// On a Scruple site the page is served with the old name crossed out: the
+// slashed logo and a body class the stylesheet and script key off. The file on
+// disk, and the page in Lightning or play-money mode, stay as they were.
+const scruplePage = config.SCRUPLE_ENABLED ? fs.readFileSync(path.join(frontendDir, 'index.html'), 'utf8')
+  .replace('<body class="poker-app">', '<body class="poker-app brand-scruple">')
+  .replaceAll('/img/table-wordmark.svg?v=7', '/img/scruple-wordmark.svg?v=1')
+  .replaceAll('/img/brand-icon.svg?v=2', '/img/scruple-icon.svg?v=1')
+  .replaceAll('alt="Satoshi Stacks"', 'alt="Scruple Stacks, formerly Satoshi Stacks"')
+  .replace('aria-label="Satoshi Stacks home"', 'aria-label="Scruple Stacks home"')
+  .replace('aria-label="Satoshi Stacks table artwork"', 'aria-label="Scruple Stacks table artwork"')
+  .replace('content="SatoshiStacks"', 'content="Scruple Stacks"')
+  .replace('<title>Satoshi Stacks</title>', '<title>Scruple Stacks</title>') : null;
 TABLE_ROUTES.forEach(route => {
   app.get(route, (req, res) => {
+    if (scruplePage) return res.type('html').send(scruplePage);
     res.sendFile(path.join(frontendDir, 'index.html'));
   });
 });
@@ -201,7 +215,11 @@ app.use('/api/profile', createProfileRoutes({
 } }));
 
 // Admin dashboard HTML
+// The page itself holds no data: everything it shows comes from /api/admin,
+// which answers only to the admin token. It is not linked from the site and
+// asks search engines to stay away.
 app.get('/admin', (req, res) => {
+  res.set('X-Robots-Tag', 'noindex, nofollow').set('Cache-Control', 'no-store');
   res.sendFile(__dirname + '/admin.html');
 });
 // The dashboard script is a separate file: the CSP forbids inline scripts.
@@ -234,6 +252,9 @@ function recoverInProgressHands() {
     for (const { table_id, hand_id, snapshot } of snapshots) {
       try {
         const game = PokerGame.deserializeState(snapshot, { expectedRealMoney: config.isRealMoney(table_id) });
+        // The rake is a setting, not part of a hand: the current one applies.
+        game.rakeBps = config.tableRake(table_id).bps;
+        game.rakeCap = config.tableRake(table_id).cap;
         walletHandlers.wireGame(table_id, game);
         for (const player of game.players) {
           if (!player) continue;

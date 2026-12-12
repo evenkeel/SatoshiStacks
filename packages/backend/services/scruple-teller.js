@@ -30,7 +30,9 @@ function createScrupleTeller({ tellerPath, walletPath, rpc, cookieFile, network,
           reject(Object.assign(new Error(String(reply.error || reply.code)), { code: reply.code }));
           return;
         }
-        reject(Object.assign(new Error(`scruple-teller ${command} gave no usable reply${error ? `: ${error.message}` : ''}`), { code: 'UNKNOWN' }));
+        // error.message from execFile repeats the whole command line; keep only what kind of failure it was.
+        const how = !error ? '' : error.killed ? ' (timed out)' : error.code === 'ENOENT' ? ' (helper not found)' : ` (exit ${error.code ?? error.signal ?? 'unknown'})`;
+        reject(Object.assign(new Error(`scruple-teller ${command} gave no usable reply${how}`), { code: 'UNKNOWN' }));
       });
       if (stdin !== undefined) child.stdin.end(stdin);
     });

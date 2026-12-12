@@ -86,6 +86,8 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
       minBuyin: tableConfig.minBuyin,
       maxBuyin: tableConfig.maxBuyin,
       realMoney: config.isRealMoney(tableId),
+      rakeBps: config.tableRake(tableId).bps,
+      rakeCap: config.tableRake(tableId).cap,
     });
 
     wireGame(tableId, game);

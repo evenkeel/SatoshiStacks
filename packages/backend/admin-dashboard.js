@@ -56,10 +56,13 @@
       if (tabName === 'ipbans') loadIpBans();
       if (tabName === 'abuse') loadAbuseLog();
       if (tabName === 'tables') loadActiveTables();
+      if (tabName === 'money') loadMoney();
+      if (tabName === 'accounts') loadAccounts();
     }
 
     // Load dashboard
     async function loadDashboard() {
+      loadMoney();
       loadOverview();
       loadPlayers();
     }
@@ -315,7 +318,9 @@
             <h3>Table ${esc(table.id)}</h3>
             <p><strong>Players:</strong> ${(table.players || []).length}/6</p>
             <p><strong>Hand in progress:</strong> ${table.handInProgress ? 'Yes' : 'No'}</p>
-            <p><strong>Players:</strong> ${(table.players || []).map(p => esc(p.username)).join(', ')}</p>
+            <p><strong>Game:</strong> ${esc(table.name || table.id)} · ${table.realMoney ? 'real money' : 'play money'} · blinds ${(table.blinds || []).map(Number).join(' / ')}</p>
+            <p><strong>Stacks:</strong> ${(table.players || []).map(p => `${esc(p.username)} ${Number(p.stack).toLocaleString('en-US')}${p.sittingOut ? ' (sitting out)' : ''}`).join(' · ') || 'nobody seated'}</p>
+            <p><strong>Pot:</strong> ${Number(table.pot || 0).toLocaleString('en-US')}</p>
           </div>
         `).join('');
       } catch (error) {
@@ -378,8 +383,157 @@
       });
     }
 
+    // ---- Money ---------------------------------------------------------------
+    let moneyUnit = 'sats';
+    // Amounts: grains with the XSL value on hover, or sats.
+    function amount(n) {
+      const value = Number(n) || 0;
+      if (moneyUnit !== 'grains') return `${value.toLocaleString('en-US')} sats`;
+      return `<span class="num" title="${(value / 1e8).toFixed(8)} XSL">${value.toLocaleString('en-US')} gr</span>`;
+    }
+    const when = seconds => seconds ? new Date(seconds * 1000).toLocaleString() : '';
+    const shortId = id => id ? `${esc(String(id).slice(0, 8))}…${esc(String(id).slice(-6))}` : '';
+    const who = id => `<a href="#" class="mono" data-action="view-account" data-userid="${esc(id)}" title="${esc(id)}">${shortId(id)}</a>`;
+
+    async function loadMoney() {
+      try {
+        const m = await adminFetch('/api/admin/money').then(r => r.json());
+        if (m.success === false) throw new Error(m.error);
+        moneyUnit = m.currency;
+        // On a Scruple site the old name is crossed out here too.
+        if (m.mode === 'scruple') document.getElementById('adminBrand').innerHTML = '<s style="opacity:.6;text-decoration-color:#ff2e7e">Satoshi</s> <em style="color:#fffbe8">Scruple</em> Stacks';
+        const s = m.status || {}, b = m.books, banner = document.getElementById('moneyBanner');
+        if (m.mode === 'play') banner.innerHTML = '<div class="money-banner warn">Play-money mode: no real deposits or withdrawals.</div>';
+        else if (m.breaker.tripped) banner.innerHTML = `<div class="money-banner bad">Payments are PAUSED by the circuit breaker: ${esc(m.breaker.reason)}${m.breaker.since ? ` (since ${esc(when(m.breaker.since))})` : ''}.<br>Find out why before resuming. <button class="btn btn-unban" data-action="reset-breaker">Resume payments</button></div>`;
+        else if (!m.cashierOpen) banner.innerHTML = '<div class="money-banner bad">The cashier is closed: the wallet or the Scruple node is not answering. Balances are safe; deposits and withdrawals wait.</div>';
+        else if (s.ok === false) banner.innerHTML = `<div class="money-banner warn">The last wallet check did not pass (${esc(s.reason || 'unknown')}). If the next one fails too, payments pause.</div>`;
+        else banner.innerHTML = `<div class="money-banner good">All good. Wallet covers what players are owed; books balance. Deposits ${m.depositsEnabled ? 'open' : 'paused'}, withdrawals ${m.withdrawalsEnabled ? 'open' : 'paused'}.${s.checkedAt ? ` Last check ${esc(new Date(s.checkedAt).toLocaleTimeString())}, block ${Number(s.height) || 0}.` : ''}</div>`;
+
+        const stat = (value, label) => `<div class="stat-card"><span class="stat-value" style="font-size:24px">${value}</span><span class="stat-label">${label}</span></div>`;
+        document.getElementById('moneyStats').innerHTML = [
+          stat(amount(s.walletGrains ?? 0), 'In the hot wallet'),
+          stat(amount(s.owedGrains ?? (b ? b.owed : 0)), 'Owed to players'),
+          stat(amount(s.surplusGrains ?? 0), 'Spare (yours)'),
+          stat(amount(m.rake ? m.rake.totalGrains : 0), 'Rake earned, all time'),
+          stat(Number(m.counts.accountsWithBalance) || 0, 'Accounts holding money'),
+          stat(Number(m.counts.openWithdrawals) || 0, 'Withdrawals in progress'),
+        ].join('');
+
+        const r = m.rake;
+        document.getElementById('rakeBox').innerHTML = !r ? '<div class="empty-state">No rake in this mode</div>' : `
+          <dl class="money-list">
+            <dt>Rate</dt><dd>${(r.bps / 100).toFixed(2)}% of each pot that sees a flop${r.capGrains ? `, at most ${amount(r.capGrains)} a hand` : ''}</dd>
+            <dt>Last 24 hours</dt><dd>${amount(r.last24hGrains)}</dd>
+            <dt>Last 7 days</dt><dd>${amount(r.last7dGrains)}</dd>
+            <dt>All time</dt><dd>${amount(r.totalGrains)} from ${Number(r.handsRaked) || 0} hands</dd>
+          </dl>
+          ${r.recent.length ? `<details style="margin-top:14px"><summary>Latest raked hands</summary><table><thead><tr><th>When</th><th>Table</th><th>Pot</th><th>Rake</th><th>Hand</th></tr></thead><tbody>${r.recent.map(h => `<tr><td>${esc(when(h.created_at))}</td><td>${esc(h.table_id)}</td><td>${amount(h.pot_total)}</td><td>${amount(h.amount)}</td><td class="mono">${esc(h.hand_id)}</td></tr>`).join('')}</tbody></table></details>` : ''}`;
+
+        document.getElementById('booksBox').innerHTML = !b ? '<div class="empty-state">Not available while the cashier is closed</div>' : `
+          <dl class="money-list">
+            <dt>Deposits credited</dt><dd>${amount(b.received)}</dd>
+            <dt>Withdrawals paid</dt><dd>${amount(b.paidOut)}</dd>
+            <dt>House income</dt><dd>${amount(b.revenue)}</dd>
+            <dt>So players should be owed</dt><dd>${amount(b.expectedOwed)}</dd>
+            <dt>Players are owed</dt><dd>${amount(b.owed)}</dd>
+            <dt>Difference</dt><dd class="${b.differenceSats === 0 ? 'up' : 'down'}">${amount(b.differenceSats)}${b.differenceSats === 0 ? ' ✓' : ''}</dd>
+          </dl>`;
+
+        const tx = t => t ? `<span class="mono" title="${esc(t)}">${shortId(t)}</span>` : '<span style="color:var(--text-dim)">not signed yet</span>';
+        document.getElementById('withdrawalsTable').innerHTML = m.withdrawals.length ? m.withdrawals.map(w => `<tr>
+          <td>${Number(w.id)}</td><td>${esc(when(w.created_at))}</td><td>${who(w.user_id)}</td><td>${amount(w.amount_sats)}</td>
+          <td>${esc(w.status)}${w.last_error ? `<br><small class="down">${esc(w.last_error)}</small>` : ''}</td>
+          <td class="mono" title="${esc(w.address || '')}">${shortId(w.address)}</td><td>${tx(w.txid)}</td></tr>`).join('')
+          : '<tr><td colspan="7" class="empty-state">No withdrawals yet</td></tr>';
+        document.getElementById('depositsTable').innerHTML = m.deposits.length ? m.deposits.map(d => `<tr>
+          <td>${Number(d.id)}</td><td>${esc(when(d.created_at))}</td><td>${who(d.user_id)}</td><td>${amount(d.amount_sats)}</td>
+          <td>${esc(d.status)}</td><td class="mono" title="${esc(d.payment_hash)}">${shortId(d.payment_hash)}</td></tr>`).join('')
+          : '<tr><td colspan="6" class="empty-state">No deposits yet</td></tr>';
+        const set = m.settings;
+        document.getElementById('instantBox').innerHTML = !set ? '<div class="empty-state">Not used in this mode</div>'
+          : !set.instantDeposits ? '<div class="empty-state">Switched off: every deposit waits for confirmations.</div>'
+          : `<p class="money-note">Up to ${amount(set.instantDepositMaxGrains)} per deposit, ${amount(set.instantExposureCapGrains)} waiting in total. Larger deposits wait for ${Number(set.depositConfirmations)} confirmations.</p>` + (m.instantCredits.length
+            ? `<table><thead><tr><th>Credited</th><th>Player</th><th>Amount</th><th>State</th><th>Payment</th></tr></thead><tbody>${m.instantCredits.map(i => `<tr>
+              <td>${esc(when(i.credited_at))}</td><td>${who(i.user_id)}</td><td>${amount(i.amount)}</td>
+              <td class="${i.missing_since ? 'down' : ''}">${i.missing_since ? `MISSING since ${esc(when(i.missing_since))}` : 'waiting to be buried'}</td>
+              <td class="mono" title="${esc(i.txid)}">${shortId(i.txid)}</td></tr>`).join('')}</tbody></table>`
+            : '<div class="empty-state">None waiting right now</div>');
+      } catch (error) {
+        document.getElementById('moneyBanner').innerHTML = `<div class="money-banner bad">Could not load the money view: ${esc(error.message)}</div>`;
+      }
+    }
+
+    async function resetBreaker() {
+      if (!confirm('Resume deposits, withdrawals and buy-ins?\n\nOnly do this once you know why payments were paused.')) return;
+      const res = await adminFetch('/api/admin/breaker/reset', { method: 'POST' });
+      if (!res.ok) alert('Could not resume payments.');
+      loadMoney();
+    }
+
+    // ---- Accounts ------------------------------------------------------------
+    async function loadAccounts() {
+      try {
+        const data = await adminFetch('/api/admin/accounts').then(r => r.json());
+        if (data.success === false) throw new Error(data.error);
+        moneyUnit = data.currency;
+        const tbody = document.getElementById('accountsTable');
+        if (!data.accounts.length) { tbody.innerHTML = '<tr><td colspan="10" class="empty-state">No accounts yet</td></tr>'; return; }
+        tbody.innerHTML = data.accounts.map(a => `<tr>
+          <td><strong>${esc(a.username || 'unnamed')}</strong>${a.banned ? ' <span class="badge badge-banned">Banned</span>' : ''}<br>${who(a.userId)}</td>
+          <td>${amount(a.balance)}</td><td>${amount(a.atTables)}</td><td>${amount(a.pendingWithdrawals)}</td><td><strong>${amount(a.owed)}</strong></td>
+          <td>${amount(a.deposited)}</td><td>${amount(a.withdrawn)}</td>
+          <td class="${a.net > 0 ? 'up' : a.net < 0 ? 'down' : ''}">${a.net > 0 ? '+' : ''}${amount(a.net)}</td>
+          <td>${esc(when(a.lastSeen))}</td>
+          <td><button class="btn btn-view" data-action="view-account" data-userid="${esc(a.userId)}">Details</button></td></tr>`).join('');
+        searchAccounts();
+      } catch (error) {
+        document.getElementById('accountsTable').innerHTML = `<tr><td colspan="10" class="empty-state">Could not load accounts: ${esc(error.message)}</td></tr>`;
+      }
+    }
+    function searchAccounts() {
+      const query = document.getElementById('accountSearch').value.toLowerCase();
+      document.querySelectorAll('#accountsTable tr').forEach(row => { row.style.display = row.textContent.toLowerCase().includes(query) || row.innerHTML.toLowerCase().includes(query) ? '' : 'none'; });
+    }
+    const TRANSFER_NAMES = { deposit: 'Deposit credited', table_buyin: 'Bought in at a table', table_cashout: 'Returned from a table',
+      withdrawal_reserved: 'Withdrawal requested', withdrawal_refunded: 'Withdrawal refunded', recovered_credit: 'Recovered credit', identifier_purchase: 'Username purchase' };
+    async function viewAccount(userId) {
+      switchTab('accounts');
+      const box = document.getElementById('accountDetail');
+      box.innerHTML = '<div class="card">Loading...</div>';
+      try {
+        const res = await adminFetch(`/api/admin/accounts/${encodeURIComponent(userId)}`);
+        const a = await res.json();
+        if (!res.ok) throw new Error(a.error || 'Lookup failed');
+        moneyUnit = a.currency;
+        const p = a.player;
+        box.innerHTML = `<div class="card"><h2>${esc(p?.username || 'Unnamed player')}</h2>
+          <dl class="money-list">
+            <dt>Player id</dt><dd class="mono">${esc(a.userId)}</dd>
+            <dt>Balance</dt><dd>${amount(a.balance)}</dd>
+            <dt>At tables</dt><dd>${a.tables.length ? a.tables.map(t => `${esc(t.tableId)}: ${amount(t.stack)}`).join(', ') : 'not seated'}</dd>
+            ${a.depositAddress ? `<dt>Deposit address</dt><dd class="mono">${esc(a.depositAddress)}</dd>` : ''}
+            ${p ? `<dt>Hands</dt><dd>${Number(p.hands_played) || 0} played, ${Number(p.hands_won) || 0} won</dd><dt>First / last seen</dt><dd>${esc(when(p.first_seen))} / ${esc(when(p.last_seen))}</dd><dt>Status</dt><dd>${p.banned ? 'Banned' : 'Active'}</dd>` : ''}
+          </dl>
+          <p style="margin-top:14px">${p ? (p.banned ? `<button class="btn btn-unban" data-action="unban" data-userid="${esc(a.userId)}">Unban</button>` : `<button class="btn btn-ban" data-action="ban" data-userid="${esc(a.userId)}">Ban (+IP)</button>`) : ''}
+            <button class="btn btn-view" data-action="view-hands" data-userid="${esc(a.userId)}">View hands</button></p>
+          <h3 style="margin:18px 0 8px">Deposits and withdrawals</h3>
+          ${a.ledger.length ? `<table><thead><tr><th>#</th><th>When</th><th>Kind</th><th>Amount</th><th>Status</th><th>Details</th></tr></thead><tbody>${a.ledger.map(l => `<tr>
+            <td>${Number(l.id)}</td><td>${esc(when(l.created_at))}</td><td>${esc(l.direction)}</td><td>${amount(l.amount_sats)}</td><td>${esc(l.status)}</td>
+            <td class="mono">${l.direction === 'withdrawal' ? `to ${shortId(l.address)}${l.txid ? ` · tx <span title="${esc(l.txid)}">${shortId(l.txid)}</span>` : ''}${l.last_error ? `<br><span class="down">${esc(l.last_error)}</span>` : ''}` : `<span title="${esc(l.payment_hash || '')}">${shortId(l.payment_hash)}</span>`}</td></tr>`).join('')}</tbody></table>` : '<div class="empty-state">None</div>'}
+          <h3 style="margin:18px 0 8px">Account activity</h3>
+          ${a.transfers.length ? `<table><thead><tr><th>When</th><th>What</th><th>Amount</th></tr></thead><tbody>${a.transfers.map(t => `<tr>
+            <td>${esc(when(t.created_at))}</td><td>${esc(TRANSFER_NAMES[t.kind] || t.kind)}</td><td>${amount(t.amount_sats)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty-state">None</div>'}
+        </div>`;
+        box.scrollIntoView({ behavior: 'smooth' });
+      } catch (error) {
+        box.innerHTML = `<div class="card">Could not load this account: ${esc(error.message)}</div>`;
+      }
+    }
+
     // Refresh all
     function refreshAll() {
+      loadMoney();
+      loadAccounts();
       loadOverview();
       loadPlayers();
       loadAbuseLog();
@@ -401,12 +555,18 @@
       else if (action === 'unban') unbanPlayer(btn.dataset.userid);
       else if (action === 'view-hands') viewPlayerHands(btn.dataset.userid);
       else if (action === 'unban-ip') unbanIpFunction(btn.dataset.ip);
+      else if (action === 'reset-breaker') resetBreaker();
+      else if (action === 'search-accounts') searchAccounts();
+      else if (action === 'view-account') { e.preventDefault(); viewAccount(btn.dataset.userid); }
     });
+
+    document.getElementById('adminPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter') authenticate(); });
 
     // Auto-refresh every 30 seconds
     setInterval(() => {
       if (authToken) {
         loadOverview();
+        if (document.getElementById('money').classList.contains('active')) loadMoney();
       }
     }, 30000);
   

@@ -46,7 +46,7 @@ test('coins are keyed by transaction id and output number', async () => {
   handler = () => ({ ok: true, result: [{ mature: true, outpoint: { height: 7, tx_index: 1, out_index: 2 },
     utxo: { is_coinbase: false, txid: bytes(TXID), output: { addr_hash: bytes(ADDR), addr_version: 1, amount: 50000 } } }] });
   const coins = await node.utxos([ADDR]);
-  assert.deepEqual([...coins.values()], [{ key: `${TXID}:2`, txid: TXID, outIndex: 2, height: 7, txIndex: 1, addrHash: ADDR, amount: 50000, mature: true, coinbase: false }]);
+  assert.deepEqual([...coins.values()], [{ key: `${TXID}:2`, txid: TXID, outIndex: 2, height: 7, txIndex: 1, addrHash: ADDR, addrVersion: 1, amount: 50000, mature: true, coinbase: false }]);
   assert.deepEqual(seen.at(-1), { method: 'utxos', params: { addr_hashes: [ADDR] } });
   await assert.rejects(() => node.utxos(['not-a-hash']), /Invalid Scruple address hash/);
 });
@@ -66,9 +66,9 @@ test('a bad amount from the node is refused rather than trusted', async () => {
 });
 
 test('a transaction is confirmed, waiting, or definitely absent; anything else is unknown', async () => {
-  handler = () => ({ ok: true, result: { status: 'confirmed', confirmations: 3, block_height: 9, fee: 339, outputs: [{ index: 0, addr_hash: ADDR, amount: 20000 }] } });
+  handler = () => ({ ok: true, result: { status: 'confirmed', confirmations: 3, block_height: 9, fee: 339, raw_hex: 'aabb', outputs: [{ index: 0, addr_hash: ADDR, addr_version: 1, amount: 20000 }] } });
   assert.deepEqual(await node.getTx(TXID), { status: 'confirmed', confirmations: 3, blockHeight: 9, fee: 339, doubleSpendDetected: false,
-    outputs: [{ index: 0, addrHash: ADDR, amount: 20000 }] });
+    outputs: [{ index: 0, addrHash: ADDR, addrVersion: 1, amount: 20000 }], rawHex: 'aabb' });
   handler = () => ({ ok: true, result: { status: 'mempool', confirmations: 0, block_height: null, fee: 339, double_spend_detected: true, outputs: [] } });
   assert.equal((await node.getTx(TXID)).status, 'mempool');
   assert.equal((await node.getTx(TXID)).doubleSpendDetected, true);
@@ -79,6 +79,14 @@ test('a transaction is confirmed, waiting, or definitely absent; anything else i
   handler = () => 'hang';
   await assert.rejects(() => node.getTx(TXID), /timed out/);
   await assert.rejects(() => node.getTx('xyz'), /Invalid transaction id/);
+});
+
+test('the mempool is listed as transaction ids', async () => {
+  handler = () => ({ ok: true, result: { count: 2, bytes: 680, txs: [{ txid: TXID, fee: 340, bytes: 340 }, { txid: 'not-an-id' }] } });
+  assert.deepEqual(await node.mempool(), [TXID]);
+  assert.deepEqual(seen.at(-1), { method: 'mempool', params: {} });
+  handler = () => ({ ok: true, result: { count: 0, bytes: 0, txs: [] } });
+  assert.deepEqual(await node.mempool(), []);
 });
 
 test('a refused broadcast is an answer; a lost one is not', async () => {

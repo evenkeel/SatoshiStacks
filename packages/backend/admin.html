@@ -112,6 +112,18 @@
       margin-bottom: 20px;
     }
     
+    .money-note { color: var(--text-dim); font-size: 13px; margin-bottom: 14px; }
+    .money-banner { padding: 14px 18px; border-radius: 10px; margin-bottom: 20px; font-weight: 600; }
+    .money-banner.good { background: rgba(76, 175, 80, 0.12); border: 1px solid var(--success); }
+    .money-banner.bad { background: rgba(244, 67, 54, 0.14); border: 1px solid var(--danger); }
+    .money-banner.warn { background: rgba(255, 152, 0, 0.12); border: 1px solid var(--warning); }
+    .money-list { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; font-size: 14px; }
+    .money-list dt { color: var(--text-dim); }
+    .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .up { color: var(--success); } .down { color: var(--danger); }
+    .mono { font-family: ui-monospace, monospace; font-size: 12px; }
+    a.mono { color: var(--accent); }
+
     .card h2 {
       font-size: 20px;
       font-weight: 700;
@@ -392,7 +404,7 @@
     <header>
       <h1>
         <span>🎰</span>
-        SatoshiStacks Admin Dashboard
+        <span id="adminBrand">SatoshiStacks</span> Admin Dashboard
       </h1>
       <button class="refresh-btn" data-action="refresh-all">🔄 Refresh All</button>
     </header>
@@ -400,6 +412,8 @@
     <!-- Tabs -->
     <div class="tabs">
       <button class="tab active" data-action="tab" data-tab="overview">Overview</button>
+      <button class="tab" data-action="tab" data-tab="money">Money</button>
+      <button class="tab" data-action="tab" data-tab="accounts">Accounts</button>
       <button class="tab" data-action="tab" data-tab="players">Players</button>
       <button class="tab" data-action="tab" data-tab="ipbans">IP Bans</button>
       <button class="tab" data-action="tab" data-tab="abuse">Abuse Log</button>
@@ -432,6 +446,56 @@
         <h2>Recent Activity</h2>
         <div id="recentActivity">Loading...</div>
       </div>
+    </div>
+
+    <!-- Money Tab -->
+    <div id="money" class="tab-content">
+      <div id="moneyBanner"></div>
+      <div class="stats-grid" id="moneyStats"></div>
+      <div class="card">
+        <h2>House income (rake)</h2>
+        <div id="rakeBox">Loading...</div>
+      </div>
+      <div class="card">
+        <h2>Books</h2>
+        <p class="money-note">What players are owed must equal deposits credited, minus withdrawals paid, minus rake. The difference must be 0.</p>
+        <div id="booksBox">Loading...</div>
+      </div>
+      <div class="card">
+        <h2>Withdrawals</h2>
+        <table>
+          <thead><tr><th>#</th><th>When</th><th>Player</th><th>Amount</th><th>Status</th><th>To</th><th>Transaction</th></tr></thead>
+          <tbody id="withdrawalsTable"><tr><td colspan="7" class="empty-state">Loading...</td></tr></tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h2>Deposits</h2>
+        <table>
+          <thead><tr><th>#</th><th>When</th><th>Player</th><th>Amount</th><th>Status</th><th>Coin</th></tr></thead>
+          <tbody id="depositsTable"><tr><td colspan="6" class="empty-state">Loading...</td></tr></tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h2>Deposits credited before confirming</h2>
+        <p class="money-note">Small deposits are credited on arrival. Each stays listed here until its payment is buried in the chain. One marked missing means the payment vanished after the player was credited.</p>
+        <div id="instantBox">Loading...</div>
+      </div>
+    </div>
+
+    <!-- Accounts Tab -->
+    <div id="accounts" class="tab-content">
+      <div class="card">
+        <h2>Accounts</h2>
+        <div class="search-bar">
+          <input type="text" id="accountSearch" placeholder="Filter by name or id..." />
+          <button class="btn btn-search" data-action="search-accounts">Filter</button>
+        </div>
+        <table>
+          <thead><tr><th>Player</th><th>Balance</th><th>At tables</th><th>Going out</th><th>Owed now</th><th>Deposited</th><th>Withdrawn</th><th>Up / down</th><th>Last seen</th><th></th></tr></thead>
+          <tbody id="accountsTable"><tr><td colspan="10" class="empty-state">Loading...</td></tr></tbody>
+        </table>
+      </div>
+      <div id="accountDetail"></div>
     </div>
 
     <!-- Players Tab -->

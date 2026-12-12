@@ -45,6 +45,8 @@ function accountState({ db, config, games, payments, accountPayments = payments,
       // The player's permanent address, once one has been created for them.
       depositAddress: accountPayments?.depositAddressFor(userId) || null,
       depositConfirmations: S.depositConfirmations,
+      // Deposits up to this size are credited within seconds of being sent (0 = never).
+      instantDepositMaxGrains: S.instantDeposits ? S.instantDepositMaxGrains : 0,
       minDepositGrains: config.SCRUPLE_DUST_GRAINS,
       // Coins seen on chain that are not credited yet.
       incoming: accountPayments?.playerActivity(userId).incoming || [],

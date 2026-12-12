@@ -96,6 +96,10 @@ function createScrupleNode({ rpc, cookieFile, timeoutMs = 10000, request = http.
           key: `${txid}:${outIndex}`, txid, outIndex,
           height: item.outpoint.height, txIndex: item.outpoint.tx_index,
           addrHash: hexFromBytes(item.utxo.output.addr_hash),
+          // 1 = single key, 2 = multisig. The node indexes coins by hash alone,
+          // so a coin of another version can sit at one of our hashes; the hot
+          // wallet could never spend it.
+          addrVersion: item.utxo.output.addr_version,
           amount, mature: !!item.mature, coinbase: !!item.utxo.is_coinbase,
         });
       }
@@ -117,8 +121,15 @@ function createScrupleNode({ rpc, cookieFile, timeoutMs = 10000, request = http.
       status: t.status === 'confirmed' ? 'confirmed' : 'mempool',
       confirmations: t.confirmations || 0, blockHeight: t.block_height ?? null,
       fee: t.fee ?? null, doubleSpendDetected: !!t.double_spend_detected,
-      outputs: (t.outputs || []).map(o => ({ index: o.index, addrHash: o.addr_hash, amount: o.amount })),
+      outputs: (t.outputs || []).map(o => ({ index: o.index, addrHash: o.addr_hash, addrVersion: o.addr_version, amount: o.amount })),
+      rawHex: typeof t.raw_hex === 'string' ? t.raw_hex : null,
     };
+  }
+
+  // Ids of the transactions waiting in this node's mempool.
+  async function mempool() {
+    const m = await call('mempool');
+    return (m.txs || []).map(t => String(t.txid).toLowerCase()).filter(id => HEX64.test(id));
   }
 
   // { accepted:true, txid } when the node took the transaction, or
@@ -134,7 +145,7 @@ function createScrupleNode({ rpc, cookieFile, timeoutMs = 10000, request = http.
     }
   }
 
-  return { call, info, utxos, getTx, submitTx };
+  return { call, info, utxos, getTx, submitTx, mempool };
 }
 
 module.exports = { createScrupleNode, MAX_ADDR_HASH_FILTER };

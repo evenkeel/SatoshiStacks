@@ -12,7 +12,7 @@ const NUM_SEATS = 6;
 const TABLE_CONFIGS = {
   station100: { id: 'station100', path: 'station100', name: 'Station 100', emoji: '', smallBlind: 50, bigBlind: 100, minBuyin: 5000, maxBuyin: 10000, mode: 'open', minPlayers: 2, realMoney: true, currency: 'sats' },
   // The Scruple table. Every amount is in grains (100,000,000 grains = 1 XSL).
-  scruple1000: { id: 'scruple1000', path: 'scruple', name: 'Scruple 1000', emoji: '', smallBlind: 500, bigBlind: 1000, minBuyin: 20000, maxBuyin: 100000, mode: 'open', minPlayers: 2, realMoney: true, currency: 'grains' },
+  silo1000: { id: 'silo1000', path: 'silo1000', name: 'Silo 1000', emoji: '', smallBlind: 500, bigBlind: 1000, minBuyin: 20000, maxBuyin: 100000, mode: 'open', minPlayers: 2, realMoney: true, currency: 'grains' },
 };
 
 function getTableIdFromPath() {
@@ -30,6 +30,11 @@ const moneyUnit = window.StacksAmounts.unit(tableCurrency);   // 'sats' | 'grain
 // The account may be held in another currency than this table plays in (the
 // bitcoin table is free play on a Scruple site). The server says which.
 let accountCurrency = tableCurrency;
+// On a Scruple site the old name is crossed out wherever it is shown (the
+// server adds this class to the page; see server.js).
+const SCRUPLE_BRAND = document.body.classList.contains('brand-scruple');
+const SITE_NAME_HTML = SCRUPLE_BRAND ? '<s class="brand-old">Satoshi</s><span class="brand-new">Scruple</span>Stacks' : 'SatoshiStacks';
+const SITE_TITLE = SCRUPLE_BRAND ? 'S\u0336a\u0336t\u0336o\u0336s\u0336h\u0336i\u0336 Scruple Stacks' : 'Satoshi Stacks';
 function fmtAccount(n) { return window.StacksAmounts.format(n, accountCurrency); }
 function setAccountCurrency(currency) { if (currency === 'sats' || currency === 'grains') accountCurrency = currency; }
 
@@ -1170,7 +1175,8 @@ function setupCommonSocketHandlers() {
     updateWalletButtons();
     const mode = $('tableModeLabel');
     // Two parts, so the desktop corner can stack them and stay narrow.
-    const modeParts = [state.realMoney ? `Real ${moneyName}` : 'Demo chips', `${fmt(state.smallBlind)} / ${fmt(state.bigBlind)}`];
+    // A real-money table shows just its stakes; only play chips get a label.
+    const modeParts = [...(state.realMoney ? [] : ['Demo chips']), `${fmt(state.smallBlind)} / ${fmt(state.bigBlind)}`];
     if (mode && mode.dataset.label !== modeParts.join('|')) {
       mode.dataset.label = modeParts.join('|');
       mode.replaceChildren(...modeParts.map(text => Object.assign(document.createElement('span'), { textContent: text })));
@@ -1221,7 +1227,7 @@ function setupCommonSocketHandlers() {
     walletView = 'cashout';
     lastCashoutView = '';
     walletStateRequestedAt = 0;
-    showWalletModal('Your SatoshiStacks account', '<p role="status">Checking your balance…</p>');
+    showWalletModal(`Your ${SITE_NAME_HTML} account`, '<p role="status">Checking your balance…</p>');
     connectAsObserver();
     showToast(`${fmt(amountSats)} returned to your account.`, 'info');
   });
@@ -2602,9 +2608,13 @@ function initChat() {
 
 function openTableOptions() {
   const state = gameState || myTableConfig;
-  const mode = gameState ? (state.realMoney ? `Real ${moneyName}` : 'Demo chips') : 'Connecting…';
   const seated = gameState ? (gameState.players || []).filter(Boolean).length : 0;
-  $('tableOptionsSummary').textContent = `${seated} / ${NUM_SEATS} seated · ${fmt(state.smallBlind)} / ${fmt(state.bigBlind)} blinds · Buy-in ${fmt(state.minBuyin)}–${fmt(state.maxBuyin)} · ${mode}`;
+  const parts = [`${seated} / ${NUM_SEATS} seated`, `${fmt(state.smallBlind)} / ${fmt(state.bigBlind)} blinds`, `Buy-in ${fmt(state.minBuyin)}–${fmt(state.maxBuyin)}`];
+  if (!gameState) parts.push('Connecting…');
+  else if (!state.realMoney) parts.push('Demo chips');
+  // Players are told what the house takes.
+  if (gameState && state.rakeBps > 0) parts.push(`Rake ${state.rakeBps / 100}% of pots that see a flop${state.rakeCap ? `, at most ${fmt(state.rakeCap)}` : ''}`);
+  $('tableOptionsSummary').textContent = parts.join(' · ');
   const dialog = $('tableOptions');
   if (!dialog.open) dialog.showModal();
 }
@@ -2969,7 +2979,7 @@ function renderCashoutState(state) {
   const scrupleAddress = $('scrupleAddress')?.value;
   const typing = document.activeElement?.id;
   walletView = 'cashout';
-  showWalletModal('Your SatoshiStacks account', window.StacksWalletUI.cashoutHTML(state));
+  showWalletModal(`Your ${SITE_NAME_HTML} account`, window.StacksWalletUI.cashoutHTML(state));
   if (withdrawalAmount && $('withdrawalAmount')) $('withdrawalAmount').value=withdrawalAmount;
   if (scrupleAddress && $('scrupleAddress')) $('scrupleAddress').value=scrupleAddress;
   // A background refresh must not take the cursor out of the field being typed in.
@@ -2981,12 +2991,12 @@ async function startCashout() {
   walletBusy=true;
   walletView='cashout';
   lastCashoutView='';
-  showWalletModal('Your SatoshiStacks account','<p class="wallet-status" role="status">Checking your balance…</p>');
+  showWalletModal(`Your ${SITE_NAME_HTML} account`,'<p class="wallet-status" role="status">Checking your balance…</p>');
   try {
 
     const funds=await fetchWalletState();
     renderCashoutState(funds);
-  } catch(error) { showWalletModal('Your SatoshiStacks account',`<p class="wallet-status" role="alert">${esc(error.message)}</p><button class="login-back-btn" data-action="refresh-cashout">Try again</button>`); }
+  } catch(error) { showWalletModal(`Your ${SITE_NAME_HTML} account`,`<p class="wallet-status" role="alert">${esc(error.message)}</p><button class="login-back-btn" data-action="refresh-cashout">Try again</button>`); }
   finally { walletBusy=false; }
 }
 async function confirmCashout(usePastedInvoice=false) {
@@ -3409,7 +3419,7 @@ async function init() {
   });
 
   // Set page title from table config
-  document.title = `${myTableConfig.emoji ? myTableConfig.emoji + ' ' : ''}${myTableConfig.name} – Satoshi Stacks`;
+  document.title = `${myTableConfig.emoji ? myTableConfig.emoji + ' ' : ''}${myTableConfig.name} – ${SITE_TITLE}`;
   // The page is one file for every table: name it and show its stakes before the first state arrives.
   if ($('tableName')) $('tableName').textContent = myTableConfig.name;
   if ($('tableOptionsEyebrow')) $('tableOptionsEyebrow').textContent = myTableConfig.name.toUpperCase();
