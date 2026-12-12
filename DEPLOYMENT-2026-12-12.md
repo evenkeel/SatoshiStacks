@@ -98,6 +98,30 @@ showing instant deposits on with both limits at the hot-wallet cap, the new
 database column present. Not checked: a real double-spend by a miner (only
 simulated in tests), and anything on mainnet with real coins.
 
+A sixth release followed at 23:15:20 UTC: commit `9114c82` in
+`/opt/satoshistacks-releases/9114c82`, backup
+`/var/backups/satoshistacks/release-20261212T231520Z`, 470 tests passed on the
+server first. It is the running release; its rollback returns to `b16c301`.
+
+- No cap on what a player may hold, deposit or withdraw. The two cap settings
+  were removed from the live `.env`; the admin view shows all four limits at 0.
+- A deposit that can never arrive is taken back from the player's account as
+  far as it goes, and the rest as it returns from a table.
+- Nginx now sends every address outside the app to `/silo1000`, not only the
+  home page. `/opt/coming-soon.html` is still on disk, byte for byte, but is
+  no longer served. `deployment/nginx-live.conf` is the new copy.
+- `hootie@satoshistacks.com` resolves (NIP-05) to a new admin Nostr account,
+  `npub1w5mza8rfd2wfpu2pjlfcucf6kck4z6n0eduj7mk4mqe47jfvjnlszjt3tg`. Its
+  secret key was written only to a private file on the owner's computer. Its
+  profile was published and accepted by nos.lol and relay.primal.net.
+
+Checked on the live site: `/`, `/index.html`, `/coming-soon.html` and an
+unknown path all return 302 to `/silo1000`, with and without www; the table
+pages, admin page, health, images and scripts still return 200; the NIP-05
+lookup returns the account's key for `hootie` and `Hootie`. One test, a
+randomised card-privacy simulation unrelated to this change, failed its
+coverage check once locally and passed on every rerun and on the server.
+
 ## What changed for players
 
 - The home page goes to **Silo 1000**, a 500/1,000-grain table with a 20,000 to
