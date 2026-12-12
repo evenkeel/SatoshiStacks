@@ -52,7 +52,21 @@ in the running release. Not checked: a real share reaching public relays, and
 sharing with a browser-extension or remote signer.
 
 Before this, the live database recorded 3 of 548 hands as posted by the site's
-key, all on 2026-11-11. Those notes are still on the relays.
+key, all on 2026-11-11. At the owner's request a deletion request (NIP-09,
+event `7ea8a38e…57f920d`) was published from the site's key for those three
+notes with `scripts/request-hand-note-deletion.cjs`. relay.damus.io, nos.lol
+and relay.primal.net accepted it and no longer return the notes; a search of
+those three relays for any other hand note by the site's key found none.
+relay.nostr.band could not be reached at all, from the server or elsewhere, so
+its copy (if it has one) is unconfirmed. Relays outside the site's list may
+hold copies and are free to ignore deletion requests.
+
+Sharing was afterwards checked at Silo 1000 specifically: a test deals and
+settles a real hand at that table in Scruple mode and shares it through the
+live route, and the whole flow was clicked through in a browser on the Silo
+1000 page of a local Scruple-mode server (private devnet, relay posting
+stubbed): instant test deposit, a raked hand against a scripted opponent, the
+Share dialog, a note signed by the account's own key, the result screen.
 
 ## What changed for players
 
