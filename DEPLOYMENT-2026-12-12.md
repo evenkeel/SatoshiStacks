@@ -31,8 +31,28 @@ A third release, front-end only, followed at 20:25:21 UTC: commit
 `/var/backups/satoshistacks/release-20261212T202521Z`, 445 tests passed on the
 server first. The second release had written the title's strike as plain
 tildes; this one strikes out "Satoshi" properly, with a form for Apple's system
-font and the standard form elsewhere. It is the running release. The manifest
-`current-release.json` has the exact details; its rollback returns to `dfcc5d7`.
+font and the standard form elsewhere.
+
+A fourth release followed at 20:39:37 UTC: commit `f55c8c9` in
+`/opt/satoshistacks-releases/f55c8c9`, backup
+`/var/backups/satoshistacks/release-20261212T203937Z`, 456 tests passed on the
+server first. It removes the server's automatic posting of every finished hand
+to Nostr and adds a **Share** button in the Hand History panel, so a hand
+reaches Nostr only when a player posts it from their own account. It is the
+running release. The manifest `current-release.json` has the exact details;
+its rollback returns to `66f9465`.
+
+Checked for the fourth release: the Share flow was run in a browser against a
+local play-money server with relay posting replaced by a stub (dialog, a note
+signed by the built-in key of an account made on the site, the result screen;
+refusal when the key is gone after a reload; Share greyed out for hands the
+player was not in). On the live site: health, the served files matching the
+commit, 401 from the share route without a sign-in, and no posting code left
+in the running release. Not checked: a real share reaching public relays, and
+sharing with a browser-extension or remote signer.
+
+Before this, the live database recorded 3 of 548 hands as posted by the site's
+key, all on 2026-11-11. Those notes are still on the relays.
 
 ## What changed for players
 
