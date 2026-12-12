@@ -1,0 +1,109 @@
+# Deployment — December 12, 2026
+
+Public site: https://satoshistacks.com (redirects to https://satoshistacks.com/silo1000)
+
+The site now runs on Scruple (XSL) instead of Lightning. Two application
+releases went out a few minutes apart, plus new server pieces. Real Scruple
+deposits and withdrawals are enabled.
+
+## Releases
+
+| | First | Second (current) |
+|---|---|---|
+| Deployed (UTC) | 20:15:38 | 20:19:35 |
+| Commit | `e56148d53529175fcc31c38e5f916e5c49e07a15` | `dfcc5d7b3d97ee2a0253dc5ee6f0ea49276a3c29` |
+| Release folder | `/opt/satoshistacks-releases/e56148d` | `/opt/satoshistacks-releases/dfcc5d7` |
+| Previous | `/opt/satoshistacks-releases/eb77484` | `/opt/satoshistacks-releases/e56148d` |
+| Backup | `/var/backups/satoshistacks/release-20261212T201538Z` | `/var/backups/satoshistacks/release-20261212T201932Z` |
+
+Both are on the local branch `scruple`, which was not on GitHub when they were
+deployed: each release was unpacked on the server from `git archive` of the
+exact commit, so GitHub CI did not run on them. Node runtime, PM2 process name,
+app user and database path are unchanged (`node-v24.22.2`, `satoshistacks`,
+`satoshistacks`, `/var/lib/satoshistacks/demo/satoshistacks.db`).
+
+The second release fixed two things seen on the live page after the first: the
+sign on the felt still showed the old lettering, and the tab title's
+strikethrough landed one letter to the right.
+
+## What changed for players
+
+- The home page goes to **Silo 1000**, a 500/1,000-grain table with a 20,000 to
+  100,000 grain sit-down, played for real Scruple.
+- Deposits go to a personal Scruple address. Up to 200,000 grains are credited
+  within seconds; larger deposits after 2 confirmations.
+- Withdrawals go to any Scruple address, less a flat 1,000-grain fee.
+- The house takes 1% of each pot that sees a flop, at most 3,000 grains.
+- Station 100 is still there, for play money.
+- The name is shown as Satoshi crossed out and Scruple written in.
+- The coming-soon page file (`/opt/coming-soon.html`) is byte-for-byte what it
+  was; it now only shows for paths that are not a table.
+
+## New on the server
+
+- **Scruple node** v0.0.6 (official Linux release, checksum verified) at
+  `/opt/scruple/scruple`, run by systemd as `scruple-node` (enabled), data in
+  `/var/lib/scruple/mainnet`, RPC on localhost only, outbound connections only,
+  with `--txindex`. It was fully synced (block 2,404) before the switch.
+- **Signing helper** `/opt/scruple-teller/scruple-teller`, built from
+  `tools/scruple-teller` at these commits (SHA-256 `de7f3018…a9a69a`).
+- **Hot wallet** `/var/lib/satoshistacks/scruple/hot-wallet.json`, encrypted,
+  owned by the app user. The owner created it in their own terminal with
+  `create-scruple-hot-wallet.sh`; the 24-word backup was shown only there. The
+  wallet file's passphrase is in `/root/scruple-hot-wallet.passphrase` and in
+  the release's `.env` (mode 640, `root:satoshistacks`).
+- **PM2 environment**: `SCRUPLE_ENABLED=true`, `REALMONEY_ENABLED=false`,
+  `DEPOSITS_ENABLED=true`, `WITHDRAWALS_ENABLED=true`.
+- **Limits**: deposits pause when players are owed 10,000,000 grains (0.1 XSL);
+  the same figure is the largest single withdrawal.
+- **Nginx**: `/silo1000` is proxied like `/station100`, and `location = /`
+  redirects to `/silo1000`. `deployment/nginx-live.conf` is the new copy; the
+  previous file is in each backup folder as `nginx-satoshistacks.conf`.
+
+## Verification
+
+Before each switch: all tests passed on the server in a clean environment (443,
+then 444) before the live `.env` was copied in; the node was on mainnet with
+peers and synced; the helper opened the wallet as the app user; no player was
+seated and no hand was running; the database (integrity-checked), the manifest,
+the PM2 process list and the Nginx config were backed up.
+
+After the second switch, from the public internet: `/` returned 302 to
+`/silo1000`; `/silo1000`, `/station100` and `/admin` returned 200; the admin API
+returned 401 without the token; `/health` reported `walletReady: true`;
+`/api/tables` listed Silo 1000 as real money with deposits enabled; the page
+and five assets matched commit `dfcc5d7` byte for byte; the page loaded in a
+browser with the crossed-out sign on the felt and no console errors. On the
+server: the process ran as `satoshistacks` from the new release with no
+restarts; the admin money view showed the cashier open, the breaker clear, the
+books at zero and the wallet check passing at the current block.
+
+Before deployment the whole flow was rehearsed on a private devnet with test
+coins (see `deployment/scruple-runbook.md`).
+
+Not verified: a real deposit or withdrawal on mainnet (the hot wallet was empty
+at the time of writing, and the owner sends the first one); restart after a
+server reboot; operator alerts, because no alert channel is configured
+(`ALERT_NTFY_URL` or `ALERT_NOSTR_NPUB`), so wallet alerts reach only the log.
+
+Each switch dropped the connections of anyone watching the table; they
+reconnect on their own.
+
+## Rollback
+
+To the first Scruple release:
+`pm2 delete satoshistacks && pm2 start /var/backups/satoshistacks/release-20261212T201932Z/rollback.config.json && pm2 save`
+
+To the pre-Scruple demo site (only while no player holds grains, which the
+demo release knows nothing about):
+`pm2 delete satoshistacks && pm2 start /var/backups/satoshistacks/release-20261212T201538Z/rollback.config.json && pm2 save`,
+then `cp -p /var/backups/satoshistacks/release-20261212T201538Z/nginx-satoshistacks.conf /etc/nginx/sites-available/satoshistacks && systemctl reload nginx`.
+
+## Still open
+
+- The hot wallet has no float and no deposits yet.
+- No alert channel is configured.
+- The nightly backup copies the database but not the wallet file. The 24 words
+  recover the coins; the file also holds which payments were already signed.
+- Backups are still not copied off the server.
+- The branch is not on GitHub.
