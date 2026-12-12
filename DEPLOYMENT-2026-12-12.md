@@ -68,12 +68,42 @@ live route, and the whole flow was clicked through in a browser on the Silo
 stubbed): instant test deposit, a raked hand against a scripted opponent, the
 Share dialog, a note signed by the account's own key, the result screen.
 
+A fifth release followed at 22:59:48 UTC: commit `b16c301` in
+`/opt/satoshistacks-releases/b16c301`, backup
+`/var/backups/satoshistacks/release-20261212T225948Z`, 466 tests passed on the
+server first. It is the running release; its rollback returns to `f55c8c9`.
+
+- Every deposit is credited on arrival. The 200,000-grain limit is gone; the
+  bound is the hot-wallet cap (10,000,000 grains credited and unburied at once).
+- A fee-bumped deposit (new transaction id, same coins) is recognised as the
+  same deposit. Before this, it would have been credited a second time when
+  the replacement confirmed. No deposit had been made on the live site when
+  this was fixed (the grains ledger was empty), so nobody could have used it.
+- Withdrawals are signed only when confirmed coins cover everything owed.
+  Unconfirmed deposits hold all withdrawals back until they are in a block,
+  unless the wallet's float covers them.
+- An early-credited payment that can never arrive is reversed when the whole
+  credit is still in the account.
+
+Checked for the fifth release, on a private devnet with test coins: an
+800,000-grain deposit credited with no block mined; the official wallet's
+`bump-fee` replacing it (the node confirmed the original was gone and the
+replacement paid the full amount); still one credit of 800,000 afterwards, the
+tracking row pointing at the replacement, one notification to the player; a
+withdrawal accepted but not signed while another player's deposit was
+unconfirmed, then sent once that deposit was in a block; books balanced. The
+original full rehearsal (hands, rake, three withdrawals) was re-run and passed.
+On the live site: health, served files matching the commit, the admin view
+showing instant deposits on with both limits at the hot-wallet cap, the new
+database column present. Not checked: a real double-spend by a miner (only
+simulated in tests), and anything on mainnet with real coins.
+
 ## What changed for players
 
 - The home page goes to **Silo 1000**, a 500/1,000-grain table with a 20,000 to
   100,000 grain sit-down, played for real Scruple.
-- Deposits go to a personal Scruple address. Up to 200,000 grains are credited
-  within seconds; larger deposits after 2 confirmations.
+- Deposits go to a personal Scruple address and are credited within seconds
+  (first release: up to 200,000 grains; fifth release: any size).
 - Withdrawals go to any Scruple address, less a flat 1,000-grain fee.
 - The house takes 1% of each pot that sees a flop, at most 3,000 grains.
 - Station 100 is still there, for play money.
