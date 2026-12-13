@@ -720,14 +720,15 @@ body.poker-app:not(.is-mobile) :is(.table-identity, .account-bar nav) {
 body.poker-app:not(.is-mobile) .table-identity {
   /* One short item per line: a narrow cluster tucks into the corner beside the
      top-left seat, where a wide one would push the whole table down or shrink it. */
-  left: 12px; flex-direction: column; align-items: flex-start; gap: 5px; padding: 8px 12px; transform-origin: top left;
+  left: 12px; flex-direction: column; align-items: center; gap: 5px; padding: 8px 12px; transform-origin: top left;
   background: linear-gradient(180deg, #232b5aee, #171d42ee); border: 2px solid var(--panel-line);
   border-radius: 16px; box-shadow: 0 4px 0 var(--night), 0 10px 20px #0006;
 }
 body.poker-app:not(.is-mobile) .brand-wordmark { width: 78px; height: auto; }
 body.poker-app:not(.is-mobile) .table-meta { padding-left: 0; border-left: 0; }
 body.poker-app:not(.is-mobile) .account-bar strong { font-size: 15px; }
-body.poker-app:not(.is-mobile) .table-meta { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+/* The table's name, stakes and seat count sit centred under the logo. */
+body.poker-app:not(.is-mobile) .table-meta { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; }
 body.poker-app:not(.is-mobile) .table-title { display: contents; }
 body.poker-app:not(.is-mobile) .seat-count { order: 1; }
 body.poker-app:not(.is-mobile) #tableModeLabel { font-size: 11px; line-height: 1.35; margin-top: 0; white-space: nowrap; }

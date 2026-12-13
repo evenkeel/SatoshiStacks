@@ -232,3 +232,52 @@ test('a phone shows the signed-in picture in a corner of the table, and it opens
   const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
   assert.match(app, /corner\.hidden = !myUserId;/, 'only for a signed-in player');
 });
+
+test('a money button never blames sign-in for a lost connection, and never does nothing', () => {
+  const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+  assert.doesNotMatch(app, /Sign in and reconnect/);
+  const code = app.slice(app.indexOf('function walletBlockedReason('), app.indexOf('async function fetchWalletState('));
+  const run = (token, sock) => { const c = vm.createContext({ mySessionToken: token, socket: sock }); vm.runInContext(code, c); return c.walletBlockedReason(); };
+  assert.equal(run('t', { connected: true }), null);
+  assert.match(run(null, { connected: true }), /^Sign in to use your account/);
+  let retried = 0;
+  const lost = run('t', { connected: false, connect() { retried++; } });
+  assert.match(lost, /^You are signed in, but the connection to the table was lost/);
+  assert.equal(retried, 1, 'a lost connection is retried on the spot');
+  assert.match(run('t', null), /connection to the table was lost/);
+  // Opening the account and both withdrawal buttons say why they cannot go ahead.
+  for (const name of ['async function startCashout()', 'async function confirmCashout(usePastedInvoice=false)', 'async function confirmScrupleCashout()']) {
+    const body = app.slice(app.indexOf(name), app.indexOf(name) + 260);
+    assert.match(body, /const blocked = walletBlockedReason\(\);\s+if \(blocked\) \{ showToast\(blocked\); return; \}/, name);
+  }
+});
+
+test('the account and deposit screens are laid out in columns, and a dialog is centred on the table without leaving the window', () => {
+  const { cashoutHTML, depositHTML } = require('./wallet-ui');
+  const state = { rail: 'scruple', lightningStatus: 'ready', availableSats: 311112, tableStackSats: 100000, seated: true, canReturnStack: true,
+    depositsEnabled: true, withdrawalsEnabled: true, userId: 'ab'.repeat(32), account: { npub: 'npub1' + 'q'.repeat(58), name: 'Allen', pubkey: 'ab'.repeat(32) },
+    payments: [], transfers: [{ kind: 'deposit', amount_sats: 500000 }], scruple: { network: 'mainnet', withdrawalFeeGrains: 1000, minWithdrawalGrains: 10000 } };
+  const html = cashoutHTML(state);
+  assert.match(html, /^<div class="wallet-wide"><section class="wallet-col" aria-label="Your account">/);
+  const cols = html.split('<section class="wallet-col"').slice(1);
+  assert.equal(cols.length, 3, 'account, withdraw, activity');
+  assert.match(cols[0], /Available account balance[\s\S]*Signed in as[\s\S]*Deposit Scruple[\s\S]*Return table stack to account/);
+  assert.match(cols[1], /aria-label="Withdraw"[\s\S]*id="scrupleAddress"[\s\S]*id="withdrawalAmount"[\s\S]*data-action="confirm-scruple-cashout"/);
+  assert.match(cols[2], /aria-label="Activity"[\s\S]*Account activity[\s\S]*Refresh balance/);
+  assert.equal((html.match(/id="withdrawalAmount"/g) || []).length, 1);
+  const deposit = depositHTML({ depositAddress: 'xsl1' + 'q'.repeat(58), network: 'mainnet', instantDepositsAll: true, account: state.account }, 0);
+  assert.match(deposit, /^<div class="wallet-wide wallet-wide-deposit"><section class="wallet-col">[\s\S]*Signed in as[\s\S]*<\/section><section class="wallet-col wallet-col-qr"><div class="wallet-qr" id="scrupleDepositQR"><\/div>[\s\S]*Copy address<\/button><\/section><section class="wallet-col wallet-col-notes">[\s\S]*Back to account<\/button><\/section><\/div>$/);
+
+  const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+  assert.match(app, /classList\.toggle\('wide', bodyHtml\.includes\('class="wallet-wide'\)\)/);
+  const code = app.slice(app.indexOf('function walletModalOffset('), app.indexOf('function centerWalletModalOverTable('));
+  const context = vm.createContext({});
+  vm.runInContext(code, context);
+  const table = { left: 198, top: 64, width: 1043, height: 709 };              // centre 719.5, 418.5
+  // A dialog the browser centred in the window moves to the table's centre.
+  assert.deepEqual({ ...context.walletModalOffset({ left: 180, top: 122, width: 1080, height: 615 }, table, 1440, 860) }, { x: 0, y: -11 });
+  // One that would not fit around that centre stops 12 pixels from the window's edge.
+  assert.deepEqual({ ...context.walletModalOffset({ left: 16, top: 51, width: 968, height: 615 }, { left: 100, top: 40, width: 800, height: 512 }, 1000, 717) }, { x: 0, y: -39 });
+  // And one taller than the window starts at the top margin instead of running off it.
+  assert.deepEqual({ ...context.walletModalOffset({ left: 100, top: 16, width: 400, height: 900 }, table, 1440, 860) }, { x: 420, y: -4 });
+});

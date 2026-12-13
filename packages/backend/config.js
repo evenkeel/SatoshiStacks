@@ -89,9 +89,11 @@ const SCRUPLE = {
   withdrawalFeeGrains: integerSetting('SCRUPLE_WITHDRAWAL_FEE_GRAINS', 1000, 0),
   feeRate: integerSetting('SCRUPLE_FEE_RATE', 1, 1, 1000), // grains per byte
   // House rake on the real-money table: this many hundredths of a percent of
-  // each pot that sees a flop, never more than the cap. 100 = 1%.
-  rakeBps: integerSetting('SCRUPLE_RAKE_BPS', 100, 0, 1000),
-  rakeCapGrains: integerSetting('SCRUPLE_RAKE_CAP_GRAINS', 3000, 0),
+  // each pot that sees a flop, never more than the cap. 250 = 2.5%; the cap is
+  // two big blinds at Silo 1M. (Card rooms commonly take about 5%, capped near
+  // three big blinds.) Players see both figures in the table menu.
+  rakeBps: integerSetting('SCRUPLE_RAKE_BPS', 250, 0, 1000),
+  rakeCapGrains: integerSetting('SCRUPLE_RAKE_CAP_GRAINS', 20000, 0),
   pollMs: integerSetting('SCRUPLE_POLL_MS', 10000, 500, 600000),
   rpcTimeoutMs: integerSetting('SCRUPLE_RPC_TIMEOUT_MS', 10000, 100, 60000),
   tellerTimeoutMs: integerSetting('SCRUPLE_TELLER_TIMEOUT_MS', 120000, 1000, 600000),
@@ -210,14 +212,20 @@ module.exports = {
       mode: 'open', minPlayersToStart: 2, realMoney: true, currency: 'sats',
     },
     // Scruple tables ("silos"): every amount is in grains (100,000,000 grains =
-    // 1 XSL). The number in the name is the big blind.
-    silo1000: {
-      id: 'silo1000', route: '/silo1000', name: 'Silo 1000', emoji: '',
-      smallBlind: 500, bigBlind: 1000, minBuyin: 20000, maxBuyin: 100000,
+    // 1 XSL). The number in the name is the largest buy-in.
+    silo1m: {
+      id: 'silo1m', route: '/silo1m', name: 'Silo 1M', emoji: '',
+      smallBlind: 5000, bigBlind: 10000, minBuyin: 200000, maxBuyin: 1000000,
       mode: 'open', minPlayersToStart: 2, realMoney: true, currency: 'grains',
     },
   }),
-  DEFAULT_TABLE: SCRUPLE_ENABLED ? 'silo1000' : 'station100',
+  // Tables that no longer exist. Their address goes to the successor, and what
+  // a saved table state still holds for players goes back to their accounts
+  // on start-up (services/retired-tables.js).
+  RETIRED_TABLES: Object.assign(Object.create(null), {
+    silo1000: { route: '/silo1000', currency: 'grains', successor: 'silo1m' }, // "Silo 1000", blinds 500/1,000, until 2026-12-13
+  }),
+  DEFAULT_TABLE: SCRUPLE_ENABLED ? 'silo1m' : 'station100',
   // The rake a table takes. Only a table playing for real Scruple is raked.
   tableRake(tableId) {
     return this.SCRUPLE_ENABLED && this.isRealMoney(tableId)

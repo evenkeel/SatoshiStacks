@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { dialogHTML, buildEvent, resultHTML } = require('./hand-share');
 
-const template = { content: 'Hand ID: SS-1\n*** HOLE CARDS ***\nDealt to Alice [As Ad]', tags: [['t', 'poker'], ['subject', 'Poker hand at Silo 1000']], maxComment: 280 };
+const template = { content: 'Hand ID: SS-1\n*** HOLE CARDS ***\nDealt to Alice [As Ad]', tags: [['t', 'poker'], ['subject', 'Poker hand at Silo 1M']], maxComment: 280 };
 
 test('the share dialog shows exactly what will be posted and says whose account posts it', () => {
   const html = dialogHTML(template);

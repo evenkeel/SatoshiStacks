@@ -194,6 +194,75 @@ mempool at 23:59 UTC and confirmed in block 2,463. After the release the admin
 view shows wallet 1,000,000, owed 500,000, spare 500,000, books difference 0,
 payments open.
 
+The owner's first real withdrawal followed at 00:15 UTC: 88,888 grains from his
+account, 87,888 paid to his address after the 1,000-grain fee, transaction
+`4b85eceb…010cce` (network fee 340), confirmed in block 2,468 and marked
+succeeded at 00:17:18 after two confirmations. Afterwards: wallet 911,772,
+owed 411,112, spare 500,660 (the float plus the fee less the network fee),
+books difference 0.
+
+An eleventh release followed at 00:23:38 UTC: commit `dcbbf51` (branch
+`wide-account-dialog`) in `/opt/satoshistacks-releases/dcbbf51`, backup
+`/var/backups/satoshistacks/release-20261213T002338Z`, 478 tests passed on the
+server first. It is the running release; its rollback returns to `1a5eadc`.
+
+- On a desktop the account screen is three columns (account, withdraw,
+  activity) and the deposit screen two, in a wide dialog that does not scroll;
+  money dialogs are centred on the table and kept inside the window. Phones
+  keep the single column.
+- A money button pressed while the connection is down now says the connection
+  was lost and retries it, instead of "Sign in and reconnect" or nothing.
+
+Checked in a browser on a local Scruple-mode server at 1440×860 and 1000×717
+(no scrolling, dialog centre equal to the table centre where it fits) and at
+phone size. On the live site the served files match the commit, the wallet
+figures are unchanged by the switch, and the one page that was open
+reconnected by itself.
+
+A twelfth release followed at 00:51:50 UTC: commit `554bb96` (branch
+`silo-1m`) in `/opt/satoshistacks-releases/554bb96`, backup
+`/var/backups/satoshistacks/release-20261213T005150Z`, 482 tests passed on the
+server first. It is the running release; its rollback returns to `dcbbf51`
+(which knows Silo 1000, not Silo 1M: see the runbook on changing a table).
+
+- **The Scruple table is now Silo 1M** at `/silo1m`: blinds 5,000/10,000
+  grains, buy-in 200,000 to 1,000,000. Silo 1000 (`/silo1000`, 500/1,000,
+  20,000 to 100,000) is retired; its address and every address outside the
+  app redirect to `/silo1m`. The rake is unchanged: 1% of a pot that sees a
+  flop, at most 3,000 grains.
+- A table's chips live in its saved state, so a retired table's saved state
+  is settled on start-up: stacks go back to accounts, the state is removed,
+  and a table saved mid-hand stops the start. On this switch the saved state
+  of Silo 1000 was empty and was removed (`[Recovery] Table silo1000 is
+  retired: 0 stack(s) returned to accounts`).
+- `/root/scruple-go-live.sh` was replaced by the release's copy (the old one
+  is kept as `/root/scruple-go-live.sh.before-silo1m`): it follows a renamed
+  table in Nginx, and its rollback clears an empty saved state the previous
+  release would not know.
+- The corner card's table name, stakes and seat count are centred under the
+  logo, and the two pink drips under the cross-out line are gone from the
+  felt logo.
+
+Before the switch the whole flow was rehearsed at the new stakes on the
+private devnet: 1,500,000 and 3,000,000 grains deposited, two 1,000,000 buy-ins
+(190,000 refused), three raked hands at 5,000/10,000 (600 grains of rake),
+three withdrawals, books at zero. After the switch, on the live site:
+`/`, `/silo1000` and unknown addresses answer 302 to `/silo1m`;
+`/api/tables` lists `silo1m` with the new stakes; the served files match the
+commit; wallet 911,772, owed 411,112, spare 500,660, books difference 0,
+payments open. No hand has been played for real grains at the new stakes yet.
+
+A thirteenth release followed at 01:04:05 UTC: commit `e37d6cd` (branch
+`rake-2-5-percent`) in `/opt/satoshistacks-releases/e37d6cd`, backup
+`/var/backups/satoshistacks/release-20261213T010405Z`, 482 tests passed on the
+server first. It is the running release; its rollback returns to `554bb96`.
+The rake is now 2.5% of a pot that sees a flop, at most 20,000 grains (two big
+blinds at Silo 1M); it was 1%, at most 3,000. No hand had been raked on the
+live site before the change. Rehearsed on the private devnet (three hands,
+500 grains each on 20,000-grain pots, books at zero); on the live site the
+table reports `rakeBps` 250 and `rakeCap` 20000 to players, the admin view
+shows the same, and the wallet figures are unchanged by the switch.
+
 ## What changed for players
 
 - The home page goes to **Silo 1000**, a 500/1,000-grain table with a 20,000 to
@@ -249,8 +318,7 @@ books at zero and the wallet check passing at the current block.
 Before deployment the whole flow was rehearsed on a private devnet with test
 coins (see `deployment/scruple-runbook.md`).
 
-Not verified: a real withdrawal on mainnet (the first real deposit is recorded
-above); restart after a
+Not verified: restart after a
 server reboot; operator alerts, because no alert channel is configured
 (`ALERT_NTFY_URL` or `ALERT_NOSTR_NPUB`), so wallet alerts reach only the log.
 
@@ -270,7 +338,6 @@ then `cp -p /var/backups/satoshistacks/release-20261212T201538Z/nginx-satoshista
 
 ## Still open
 
-- No withdrawal has been made with real coins yet (one real deposit has).
 - No alert channel is configured.
 - The nightly backup copies the database but not the wallet file. The 24 words
   recover the coins; the file also holds which payments were already signed.

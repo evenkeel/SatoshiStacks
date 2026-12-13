@@ -17,7 +17,7 @@ const PokerGame = require('./poker-game');
 console.log = () => {};
 
 const games = [];
-function game(stacks, { rakeBps = 100, rakeCap = 3000, realMoney = false, persist = false, tableId = 'silo1000' } = {}) {
+function game(stacks, { rakeBps = 100, rakeCap = 3000, realMoney = false, persist = false, tableId = 'silo1m' } = {}) {
   const g = new PokerGame(tableId, { smallBlind: 500, bigBlind: 1000, minBuyin: 20000, maxBuyin: 100000, realMoney, rakeBps, rakeCap });
   if (!persist) { g.saveSnapshot = () => {}; g.saveHandToDatabase = () => {}; }
   g.startActionTimer = () => {}; g.deductTimeBank = () => {};
@@ -176,11 +176,11 @@ test('a raked hand at a real-Scruple table records the rake with the hand, once'
   assert.equal(g.handRake, 20);
   const rows = db.db.prepare('SELECT * FROM xsl_rake').all();
   assert.equal(rows.length, 1);
-  assert.deepEqual([rows[0].hand_id, rows[0].table_id, rows[0].amount, rows[0].pot_total], [g.getHandId(), 'silo1000', 20, 2000]);
+  assert.deepEqual([rows[0].hand_id, rows[0].table_id, rows[0].amount, rows[0].pot_total], [g.getHandId(), 'silo1m', 20, 2000]);
   assert.equal(db.sumRake(), 20);
   assert.equal(db.db.prepare('SELECT rake FROM hands WHERE hand_id=?').get(g.getHandId()).rake, 20);
   // The table snapshot saved in the same transaction already has the rake taken out.
-  const snapshot = JSON.parse(db.db.prepare('SELECT snapshot FROM hand_snapshots WHERE table_id=?').get('silo1000').snapshot);
+  const snapshot = JSON.parse(db.db.prepare('SELECT snapshot FROM hand_snapshots WHERE table_id=?').get('silo1m').snapshot);
   assert.equal(snapshot.players.filter(Boolean).reduce((s, p) => s + p.stack, 0), 200000 - 20);
   // A hand that folds before the flop writes no rake row.
   clearTimeout(g.handStartTimeout); g.handStartTimeout = null;
@@ -198,7 +198,16 @@ test('a play-money table records no rake income, and the setting survives a snap
 });
 
 test('only the real Scruple table is configured with a rake', () => {
-  assert.deepEqual(config.tableRake('silo1000'), { bps: 100, cap: 3000 });
+  assert.deepEqual(config.tableRake('silo1m'), { bps: 250, cap: 20000 });
+  // What that means at Silo 1M (blinds 5,000/10,000): 2.5% of a pot that sees a
+  // flop, never more than two big blinds, and nothing when there is no flop.
+  const table = config.TABLE_CONFIGS.silo1m;
+  assert.equal(config.tableRake('silo1m').cap, 2 * table.bigBlind);
+  const g = new PokerGame('silo1m', { smallBlind: table.smallBlind, bigBlind: table.bigBlind, minBuyin: table.minBuyin, maxBuyin: table.maxBuyin, rakeBps: 250, rakeCap: 20000 });
+  g.communityCards = ['As', 'Kd', '7c'];
+  assert.deepEqual([20000, 100000, 400000, 800000, 2000000].map(pot => g.computeRake(pot)), [500, 2500, 10000, 20000, 20000]);
+  g.communityCards = [];
+  assert.equal(g.computeRake(2000000), 0, 'no flop, no rake');
   assert.deepEqual(config.tableRake('station100'), { bps: 0, cap: 0 });
   assert.deepEqual(config.tableRake('nope'), { bps: 0, cap: 0 });
 });

@@ -24,6 +24,7 @@ const socketHandlers = require('./socket-handlers');
 const { createLightning } = require('./services/lightning');
 const { createPayments } = require('./services/payments');
 const { createScrupleNode } = require('./services/scruple-node');
+const { settleRetiredSnapshot } = require('./services/retired-tables');
 const { createScrupleTeller } = require('./services/scruple-teller');
 const { createScruplePayments } = require('./services/scruple-payments');
 const { createAlerts, createReadinessWatch, channelsFromConfig } = require('./services/alerts');
@@ -140,6 +141,11 @@ if (config.SCRUPLE_ENABLED) {
 app.use(express.static(frontendDir));
 app.use(express.json({ limit: '16kb' }));
 
+// The address of a retired table goes to the table that replaced it.
+for (const retired of Object.values(config.RETIRED_TABLES)) {
+  app.get(retired.route, (req, res) => res.redirect(302, config.TABLE_CONFIGS[retired.successor].route));
+}
+
 // Table routes — all serve the same SPA, JS reads URL to determine table
 const TABLE_ROUTES = Object.values(config.TABLE_CONFIGS).map(t => t.route);
 // On a Scruple site the page is served with the old name crossed out: the
@@ -152,7 +158,7 @@ const stampedPage = fs.readFileSync(path.join(frontendDir, 'index.html'), 'utf8'
   .replace('</head>', `<meta name="app-version" content="${config.RELEASE_VERSION}">\n</head>`);
 const scruplePage = config.SCRUPLE_ENABLED ? stampedPage
   .replace('<body class="poker-app">', '<body class="poker-app brand-scruple">')
-  .replaceAll('/img/table-wordmark.svg?v=7', '/img/scruple-wordmark.svg?v=1')
+  .replaceAll('/img/table-wordmark.svg?v=7', '/img/scruple-wordmark.svg?v=2')
   .replaceAll('alt="Satoshi Stacks"', 'alt="Scruple Stacks, formerly Satoshi Stacks"')
   .replace('aria-label="Satoshi Stacks home"', 'aria-label="Scruple Stacks home"')
   .replace('aria-label="Satoshi Stacks table artwork"', 'aria-label="Scruple Stacks table artwork"') : null;
@@ -254,8 +260,16 @@ function recoverInProgressHands() {
       return;
     }
 
+    let restored = 0;
     for (const { table_id, hand_id, snapshot } of snapshots) {
       try {
+        // A table that has been retired is not brought back: whatever its
+        // saved state holds for players is returned to their accounts.
+        if (!Object.hasOwn(config.TABLE_CONFIGS, table_id)) {
+          const returned = settleRetiredSnapshot({ db, config, tableId: table_id, snapshot });
+          console.log(`[Recovery] Table ${table_id} is retired: ${returned.length} stack(s) returned to accounts${returned.map(r => ` (${r.userId.slice(0, 8)}… ${r.amount})`).join('')}; saved state removed`);
+          continue;
+        }
         const game = PokerGame.deserializeState(snapshot, { expectedRealMoney: config.isRealMoney(table_id) });
         // The rake is a setting, not part of a hand: the current one applies.
         game.rakeBps = config.tableRake(table_id).bps;
@@ -271,6 +285,7 @@ function recoverInProgressHands() {
           game.startSitOutKickTimer(player.userId);
         }
         games.set(table_id, game);
+        restored++;
 
         // Resume interrupted timers. The snapshot doesn't serialize the
         // timeouts themselves — just the game-state that tells us which one
@@ -299,7 +314,7 @@ function recoverInProgressHands() {
       }
     }
 
-    console.log(`[Recovery] Recovered ${snapshots.length} in-progress hand(s)`);
+    console.log(`[Recovery] Restored ${restored} table(s) from saved state`);
   } catch (e) {
     console.error('[Recovery] Crash recovery failed:', e.message);
     process.exit(1);

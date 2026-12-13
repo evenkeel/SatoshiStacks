@@ -189,11 +189,16 @@ function world() {
   return w;
 }
 
+const FIXTURE_TABLE = { id: 'testsilo', route: '/testsilo', name: 'Test Silo', smallBlind: 500, bigBlind: 1000, minBuyin: 20000, maxBuyin: 100000,
+  mode: 'open', minPlayersToStart: 2, realMoney: true, currency: 'grains' };
 function setup({ scruple = {}, cfg = {}, stacks = [] } = {}) {
   const w = world();
-  const config = { ...baseConfig, WITHDRAWALS_ENABLED: true, DEPOSITS_ENABLED: true, ...cfg,
+  // These tests are about how grains move, not about stakes: they play at a
+  // small fixture table, so their amounts stay easy to follow.
+  const config = { ...baseConfig, WITHDRAWALS_ENABLED: true, DEPOSITS_ENABLED: true,
+    TABLE_CONFIGS: Object.assign(Object.create(null), baseConfig.TABLE_CONFIGS, { testsilo: FIXTURE_TABLE }), ...cfg,
     SCRUPLE: { ...baseConfig.SCRUPLE, instantDeposits: false, ...scruple } };
-  const game = new PokerGame('silo1000', { smallBlind: 500, bigBlind: 1000, minBuyin: 20000, maxBuyin: 100000, realMoney: true });
+  const game = new PokerGame('testsilo', { smallBlind: FIXTURE_TABLE.smallBlind, bigBlind: FIXTURE_TABLE.bigBlind, minBuyin: FIXTURE_TABLE.minBuyin, maxBuyin: FIXTURE_TABLE.maxBuyin, realMoney: true });
   game.saveSnapshot = () => {}; game.saveHandToDatabase = () => {};
   game.startActionTimer = () => {}; game.deductTimeBank = () => {};
   stacks.forEach((s, i) => game.addPlayer('seated' + i, 'S' + i, { initialStack: s, preferredSeat: i }));
@@ -202,7 +207,7 @@ function setup({ scruple = {}, cfg = {}, stacks = [] } = {}) {
   let clock = Date.now();
   const payments = createScruplePayments({
     node: w.node, teller: w.teller, db, config,
-    getGame: id => (id === 'silo1000' ? game : null),
+    getGame: id => (id === 'testsilo' ? game : null),
     liveStacksTotal: () => game.players.reduce((sum, p) => sum + (p ? p.stack + (p.currentBet || 0) : 0), 0) + (game.pot || 0),
     onDeposit: row => deposits.push(row),
     onRefund: row => refunds.push(row),
@@ -225,14 +230,18 @@ const txRow = requestId => db.db.prepare('SELECT * FROM xsl_withdrawal_txs WHERE
 
 // ============================== setup ====================================
 
-test('the Scruple table is 500/1000 with a 20,000 to 100,000 grain sit-down, and is the real-money table', () => {
-  const t = baseConfig.TABLE_CONFIGS.silo1000;
-  assert.deepEqual([t.smallBlind, t.bigBlind, t.minBuyin, t.maxBuyin, t.currency, t.route],
-    [500, 1000, 20000, 100000, 'grains', '/silo1000']);
+test('the Scruple table is Silo 1M: 5,000/10,000 with a 200,000 to 1,000,000 grain sit-down, and is the real-money table', () => {
+  const t = baseConfig.TABLE_CONFIGS.silo1m;
+  assert.deepEqual([t.id, t.name, t.smallBlind, t.bigBlind, t.minBuyin, t.maxBuyin, t.currency, t.route],
+    ['silo1m', 'Silo 1M', 5000, 10000, 200000, 1000000, 'grains', '/silo1m']);
   assert.equal(baseConfig.MONEY_CURRENCY, 'grains');
-  assert.equal(baseConfig.isRealMoney('silo1000'), true);
+  assert.equal(baseConfig.isRealMoney('silo1m'), true);
+  // The table it replaced is gone, and its address leads to the new one.
+  assert.equal(Object.hasOwn(baseConfig.TABLE_CONFIGS, 'silo1000'), false);
+  assert.equal(baseConfig.isRealMoney('silo1000'), false);
+  assert.deepEqual({ ...baseConfig.RETIRED_TABLES.silo1000 }, { route: '/silo1000', currency: 'grains', successor: 'silo1m' });
   assert.equal(baseConfig.isRealMoney('station100'), false, 'the bitcoin table is play money on a Scruple site');
-  assert.equal(baseConfig.DEFAULT_TABLE, 'silo1000');
+  assert.equal(baseConfig.DEFAULT_TABLE, 'silo1m');
   assert.equal(db.MONEY_PREFIX, 'xsl_');
 });
 
@@ -353,20 +362,20 @@ test('new deposits pause at the cap, but a coin that arrives anyway is still cre
 test('buy-in and stack return move grains between the account and the Scruple table', async () => {
   const ctx = setup();
   await deposit(ctx, 'alice', 100000);
-  assert.throws(() => ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'silo1000', amountSats: 19999 }), /buy-in limits/);
-  assert.throws(() => ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'silo1000', amountSats: 100001 }), /buy-in limits/);
+  assert.throws(() => ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: 19999 }), /buy-in limits/);
+  assert.throws(() => ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: 100001 }), /buy-in limits/);
   assert.throws(() => ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'station100', amountSats: 5000 }), /Not a real-money table/);
-  assert.throws(() => ctx.payments.buyInFromAccount({ userId: 'bob', tableId: 'silo1000', amountSats: 20000 }), /Deposit Scruple first/);
+  assert.throws(() => ctx.payments.buyInFromAccount({ userId: 'bob', tableId: 'testsilo', amountSats: 20000 }), /Deposit Scruple first/);
 
-  const seat = ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'silo1000', amountSats: 60000 });
+  const seat = ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: 60000 });
   assert.equal(ctx.game.players[seat].stack, 60000);
   assert.equal(db.getAccountBalance('alice'), 40000);
   assert.equal(ctx.payments.totalOwed(), 100000, 'grains at the table are still owed');
   // A repeated request (lost reply) never charges twice.
-  assert.equal(ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'silo1000', amountSats: 40000 }), seat);
+  assert.equal(ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: 40000 }), seat);
   assert.equal(db.getAccountBalance('alice'), 40000);
 
-  assert.deepEqual(ctx.payments.returnStackToAccount({ userId: 'alice', tableId: 'silo1000' }), { amountSats: 60000 });
+  assert.deepEqual(ctx.payments.returnStackToAccount({ userId: 'alice', tableId: 'testsilo' }), { amountSats: 60000 });
   assert.equal(db.getAccountBalance('alice'), 100000);
   assert.equal(ctx.game.players[seat], null);
   const status = await ctx.payments.maintain();
@@ -629,16 +638,16 @@ test('a wallet that holds less than players are owed pauses payments after a sec
   assert.equal(ctx.payments.withdrawalsEnabled(), false);
   assert.equal(ctx.payments.depositsEnabled(), false);
   await assert.rejects(() => ctx.payments.requestWithdrawal({ userId: 'alice', address: PLAYER_WALLET, amount: 40000, requestId: rid() }), /paused/);
-  assert.throws(() => ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'silo1000', amountSats: 20000 }), /paused/);
+  assert.throws(() => ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: 20000 }), /paused/);
   assert.equal(db.getAccountBalance('alice'), 100000, 'balances stay recorded');
 });
 
 test('a player can always take their stack off the table, even while payments are paused', async () => {
   const ctx = setup();
   await deposit(ctx, 'alice', 100000);
-  ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'silo1000', amountSats: 50000 });
+  ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: 50000 });
   ctx.payments.tripBreaker('test');
-  assert.deepEqual(ctx.payments.returnStackToAccount({ userId: 'alice', tableId: 'silo1000' }), { amountSats: 50000 });
+  assert.deepEqual(ctx.payments.returnStackToAccount({ userId: 'alice', tableId: 'testsilo' }), { amountSats: 50000 });
   assert.equal(db.getAccountBalance('alice'), 100000);
 });
 
@@ -891,7 +900,7 @@ test('an instant deposit that is double-spent after its chips have moved is a lo
   const b = await ctx.payments.getDepositAddress({ userId: 'bob' });
   const key = ctx.w.pay(sha(a.address), 100000);
   await ctx.payments.maintain(); ctx.tick(11000); await ctx.payments.maintain();
-  ctx.payments.buyInFromAccount({ userId: 'mallory', tableId: 'silo1000', amountSats: 100000 }); // the chips are at the table now
+  ctx.payments.buyInFromAccount({ userId: 'mallory', tableId: 'testsilo', amountSats: 100000 }); // the chips are at the table now
   if (ctx.game.handStartTimeout) { clearTimeout(ctx.game.handStartTimeout); ctx.game.handStartTimeout = null; }
 
   ctx.w.doubleSpend(key);
@@ -941,12 +950,12 @@ test('rake taken from a pot is the house\'s: the books balance and the wallet sh
   const ctx = setup();
   await deposit(ctx, 'alice', 100000);
   await deposit(ctx, 'bob', 100000);
-  ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'silo1000', amountSats: 100000 });
-  ctx.payments.buyInFromAccount({ userId: 'bob', tableId: 'silo1000', amountSats: 100000 });
+  ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: 100000 });
+  ctx.payments.buyInFromAccount({ userId: 'bob', tableId: 'testsilo', amountSats: 100000 });
   if (ctx.game.handStartTimeout) { clearTimeout(ctx.game.handStartTimeout); ctx.game.handStartTimeout = null; }
   // A raked hand: 20 grains leave the players' stacks and are recorded for the house.
   ctx.game.players.find(p => p && p.userId === 'alice').stack -= 20;
-  db.db.prepare('INSERT INTO xsl_rake(hand_id,table_id,amount,pot_total) VALUES(?,?,?,?)').run('SS-test-hand', 'silo1000', 20, 2000);
+  db.db.prepare('INSERT INTO xsl_rake(hand_id,table_id,amount,pot_total) VALUES(?,?,?,?)').run('SS-test-hand', 'testsilo', 20, 2000);
   const status = await ctx.payments.maintain();
   const books = ctx.payments.booksReport();
   assert.deepEqual([books.received, books.paidOut, books.revenue, books.owed, books.differenceSats], [200000, 0, 20, 199980, 0]);
@@ -1074,14 +1083,14 @@ test('a player who loses every chip before the deposit confirms has no claim; th
   const { address } = await ctx.payments.getDepositAddress({ userId: 'alice' });
   const key = ctx.w.pay(sha(address), 100000);
   await ctx.payments.maintain(); ctx.tick(11000); await ctx.payments.maintain();
-  ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'silo1000', amountSats: 100000 });
+  ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: 100000 });
   await deposit(ctx, 'bob', 100000);
-  ctx.payments.buyInFromAccount({ userId: 'bob', tableId: 'silo1000', amountSats: 100000 });
+  ctx.payments.buyInFromAccount({ userId: 'bob', tableId: 'testsilo', amountSats: 100000 });
   if (ctx.game.handStartTimeout) { clearTimeout(ctx.game.handStartTimeout); ctx.game.handStartTimeout = null; }
   // Alice loses all of it to Bob at the table (the engine moved the chips).
   const seat = id => ctx.game.players.find(p => p && p.userId === id);
   seat('bob').stack += seat('alice').stack; seat('alice').stack = 0;
-  ctx.payments.returnStackToAccount({ userId: 'bob', tableId: 'silo1000' });
+  ctx.payments.returnStackToAccount({ userId: 'bob', tableId: 'testsilo' });
   assert.deepEqual([db.getAccountBalance('alice'), db.getAccountBalance('bob')], [0, 200000]);
 
   // Bob cannot be paid Alice's part until her payment is real.
@@ -1129,7 +1138,7 @@ test('a deposit that never arrives is taken back from the account as far as it g
   const { address } = await ctx.payments.getDepositAddress({ userId: 'mallory' });
   const key = ctx.w.pay(sha(address), 300000);
   await ctx.payments.maintain(); ctx.tick(11000); await ctx.payments.maintain();
-  ctx.payments.buyInFromAccount({ userId: 'mallory', tableId: 'silo1000', amountSats: 100000 }); // 200,000 stays in the account
+  ctx.payments.buyInFromAccount({ userId: 'mallory', tableId: 'testsilo', amountSats: 100000 }); // 200,000 stays in the account
   if (ctx.game.handStartTimeout) { clearTimeout(ctx.game.handStartTimeout); ctx.game.handStartTimeout = null; }
 
   ctx.w.doubleSpend(key);
@@ -1142,7 +1151,7 @@ test('a deposit that never arrives is taken back from the account as far as it g
   assert.equal(ctx.payments.breakerState().tripped, true, 'the 100,000 at the table is backed by nothing');
 
   // The chips come back from the table: the rest is taken back and the matter closes.
-  ctx.payments.returnStackToAccount({ userId: 'mallory', tableId: 'silo1000' });
+  ctx.payments.returnStackToAccount({ userId: 'mallory', tableId: 'testsilo' });
   ctx.payments.resetBreaker();
   status = await ctx.payments.maintain();
   assert.equal(db.getAccountBalance('mallory'), 0);
@@ -1159,7 +1168,7 @@ test('if a deposit that was taken back arrives after all, the player gets it bac
   const { address } = await ctx.payments.getDepositAddress({ userId: 'alice' });
   const key = ctx.w.pay(sha(address), 300000);
   await ctx.payments.maintain(); ctx.tick(11000); await ctx.payments.maintain();
-  ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'silo1000', amountSats: 100000 });
+  ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: 100000 });
   if (ctx.game.handStartTimeout) { clearTimeout(ctx.game.handStartTimeout); ctx.game.handStartTimeout = null; }
   ctx.w.doubleSpend(key);
   await ctx.payments.maintain();

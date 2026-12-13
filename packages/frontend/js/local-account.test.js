@@ -42,7 +42,7 @@ test('generated account authenticates with a valid signature and never sends its
     assert.equal(profileEvent.pubkey,await account.getPublicKey());
     await assert.rejects(account.signEvent({ kind: 1 }), /Only sign-in/);
     // A hand the player chose to share is the one kind of note this key signs.
-    const now = Math.floor(Date.now()/1000), hand = [['t','poker'],['t','hand-history'],['subject','Poker hand at Silo 1000']];
+    const now = Math.floor(Date.now()/1000), hand = [['t','poker'],['t','hand-history'],['subject','Poker hand at Silo 1M']];
     const shared = await account.signEvent({kind:1,created_at:now,tags:hand,content:'Dealt to me [As Ad]'});
     assert.equal(pure.verifyEvent(shared),true);
     assert.equal(shared.pubkey,await account.getPublicKey());

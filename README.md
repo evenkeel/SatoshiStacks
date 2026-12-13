@@ -2,21 +2,21 @@
 
 Six-seat Texas Hold’em with Nostr sign-in and custodial sats accounts.
 
-Live: [satoshistacks.com](https://satoshistacks.com) opens the Scruple table, [Silo 1000](https://satoshistacks.com/silo1000). The original table, [Station 100](https://satoshistacks.com/station100), is open for play money.
+Live: [satoshistacks.com](https://satoshistacks.com) opens the Scruple table, [Silo 1M](https://satoshistacks.com/silo1m). The original table, [Station 100](https://satoshistacks.com/station100), is open for play money.
 
 ## Scruple table
 
 The site can run on [Scruple](https://scruple.money) (XSL) instead of Lightning.
 With `SCRUPLE_ENABLED=true`:
 
-- **Silo 1000** at `/silo1000` is the real-money table: blinds 500/1,000
-  grains, buy-in 20,000 to 100,000 grains (100,000,000 grains are 1 XSL). The
+- **Silo 1M** at `/silo1m` is the real-money table: blinds 5,000/10,000
+  grains, buy-in 200,000 to 1,000,000 grains (100,000,000 grains are 1 XSL). The
   site's home page redirects to it.
 - Deposits go to a personal on-chain address and are credited within seconds
   of being sent, before they confirm. Withdrawals go to any Scruple address the
   player enters, less a flat 1,000-grain fee, are paid only from confirmed
   coins, and are final after two confirmations.
-- The house takes a rake of 1% of each pot that sees a flop, at most 3,000
+- The house takes a rake of 2.5% of each pot that sees a flop, at most 20,000
   grains a hand. Nothing is taken from a hand that ends before the flop.
 - On a Scruple site the page is served with the old name crossed out
   ("~~Satoshi~~ Scruple Stacks"). The files and the Lightning-mode page are unchanged.
