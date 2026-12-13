@@ -1,0 +1,87 @@
+# Satoshi Stacks — eCash Deposits & Withdrawals (v4, simple)
+
+**Status:** Proposed · **Date:** 2026-12-13 · **Repo:** `evenkeel/SatoshiStacks` @ `a2f7afc` · **Mint:** testmint.scruple.money (testnet)
+
+## 1. Scope
+
+Add **ecash as a way to deposit into and withdraw from the existing account.** Nothing else changes: the accounts, tables, poker engine, rake, books and the on-chain cashier all stay as they are.
+
+**Goals:** private, free, fast.
+
+**Out of scope (deliberately):** per-bet ecash, auto cash-out, P2PK-locked notes, an in-browser wallet, Nostr delivery, and no-account mode. Any of these can come later. None is needed now.
+
+## 2. What the player sees
+
+**Deposit → "Ecash" tab**
+1. Paste (or scan) a `scashA…` note from any Scruple ecash wallet.
+2. The amount shows. Press **Deposit**.
+3. After about 2–3 seconds the balance goes up. That's final, with no confirmations to wait for.
+
+**Withdraw → "Ecash" tab**
+1. Enter an amount. Press **Withdraw**.
+2. After about 2–3 seconds an ecash note appears with **Copy** and a **QR** code. Import it into your wallet.
+3. Until the wallet imports it, the note stays under **Withdrawals** in the account panel, so a closed tab or lost clipboard never loses money. Once it's been imported, it's marked **Collected** and removed.
+
+## 3. How it meets the goals
+
+| Goal | How |
+|---|---|
+| **Free** | The mint charges **1 grain per swap** (`swap_fee_grains: 1`). **The house pays it**, so the player is credited or paid the full amount. Compare: on-chain withdrawals charge a 1,000-grain fee plus network fee. |
+| **Fast** | One swap each way. Proving takes ~2 s on the server (measured by Hashboards). There are no blocks to wait for, against ~10 minutes for an on-chain withdrawal. |
+| **Final** | A deposit is final once the mint accepts the swap. There's no 0-conf double-spend risk, unlike instant on-chain deposits. |
+| **Private** | No on-chain addresses or transactions. The mint can't see amounts or link the note to the player, and nothing shows on the chain. *Honest limit:* the site still knows which account deposited or withdrew how much, as with any account-based site. |
+
+## 4. How it works
+
+Everything ecash runs **on the server**, through one new Rust helper, `tools/scruple-ecash-teller`. It uses the `scruple-mint` crates pinned at `bf7a8e2`, set up like `~/Desktop/Hashboards/harness`. Node calls it the same way it calls the existing `scruple-teller`.
+
+The browser never talks to the mint. That also sidesteps the mint's missing CORS headers and the 13-second browser proving.
+
+**Deposit**
+```
+validate note (checksum, our federation, amount ≥ minimum)
+→ save receipt row {request_id, note hash, amount, user, PENDING}
+→ ecash-teller receive  (swap into house notes)
+→ one DB transaction: receipt DONE + creditAccount(user, 'ecash_deposit', full amount)
+```
+If the note was already spent: show "This note was already used." If the response gets lost: retry with the same `request_id`, which the mint treats as a duplicate rather than a new swap.
+
+**Withdraw**
+```
+one DB transaction: reserve amount from account + save cashout row {request_id, amount, UNCLAIMED}
+→ ecash-teller send  (make a fresh note for the amount)
+→ store the note encrypted, show it to the player
+→ background check (checkstate) marks it COLLECTED and deletes our copy
+```
+On a definitive failure, release the reservation, the same way a failed on-chain withdrawal does.
+
+**Books.** The house ecash balance counts as wallet funds. Uncollected withdrawal notes count as owed. Swap fees are a house expense. All of this goes in the existing books/solvency check and the admin money view.
+
+## 5. Network: testnet first
+
+- Run it as a **separate testnet copy** of the site: `SCRUPLE_NETWORK=testnet`, its own database and house wallet, on-chain deposits and withdrawals switched off. Start locally, then a subdomain.
+- **Startup guard:** refuse to start with ecash on unless the instance network and `federation_id` match the mint's `/v1/info`. Testnet ecash must never touch mainnet accounts.
+- The mainnet site is untouched, with ecash off.
+
+## 6. Mint facts (from Hashboards recon, 2026-12-13)
+
+| | |
+|---|---|
+| URL | `https://testmint.scruple.money` (3-of-4 guardians, testnet, ACTIVE) |
+| `federation_id` | `b5786e95336b32259468f7fd2ccf0dfed3619d51896bffcddd17a5f4f0028d5f` |
+| Swap fee | 1 grain |
+| Mint/melt minimum | 5,000 grains (on-chain in/out of the mint, which is the player's own wallet's business, not ours) |
+| Proving | ~2 s native (the spec claims 100–250 ms) |
+| Testnet caveats | 1 confirmation, reserves ~100% hot, 100-bit prover security. **Not a basis for mainnet money.** |
+
+## 7. Build order
+
+1. `scruple-ecash-teller`: `info`, `receive`, `send`, `checkstate`, `balance`, `fund-address`/`fund-claim` (to stock the house wallet with testnet XSL).
+2. `services/scruple-ecash.js` + a FakeMint for unit tests. Live testmint tests gated behind an env var.
+3. Two new tables, `xsl_ecash_deposits` and `xsl_ecash_withdrawals`, plus the books/admin additions.
+4. Deposit flow, then withdrawal flow, each behind `SCRUPLE_ECASH_ENABLED`.
+5. UI: an "Ecash" tab in Deposit and in Withdraw, plus uncollected notes in the account panel.
+
+## 8. Before the testnet site goes public
+- Hosting: Hashboards' recon found the Hetzner box too small, and the upgrade is on hold.
+- From the Dec 12 deployment notes: no alert channel; the hot wallet file isn't in backups; backups never leave the server. The new ecash wallet file needs backing up too.
