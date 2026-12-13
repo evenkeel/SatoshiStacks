@@ -89,9 +89,11 @@ const SCRUPLE = {
   withdrawalFeeGrains: integerSetting('SCRUPLE_WITHDRAWAL_FEE_GRAINS', 1000, 0),
   feeRate: integerSetting('SCRUPLE_FEE_RATE', 1, 1, 1000), // grains per byte
   // House rake on the real-money table: this many hundredths of a percent of
-  // each pot that sees a flop, never more than the cap. 100 = 1%.
-  rakeBps: integerSetting('SCRUPLE_RAKE_BPS', 100, 0, 1000),
-  rakeCapGrains: integerSetting('SCRUPLE_RAKE_CAP_GRAINS', 3000, 0),
+  // each pot that sees a flop, never more than the cap. 250 = 2.5%; the cap is
+  // two big blinds at Silo 1M. (Card rooms commonly take about 5%, capped near
+  // three big blinds.) Players see both figures in the table menu.
+  rakeBps: integerSetting('SCRUPLE_RAKE_BPS', 250, 0, 1000),
+  rakeCapGrains: integerSetting('SCRUPLE_RAKE_CAP_GRAINS', 20000, 0),
   pollMs: integerSetting('SCRUPLE_POLL_MS', 10000, 500, 600000),
   rpcTimeoutMs: integerSetting('SCRUPLE_RPC_TIMEOUT_MS', 10000, 100, 60000),
   tellerTimeoutMs: integerSetting('SCRUPLE_TELLER_TIMEOUT_MS', 120000, 1000, 600000),

@@ -112,12 +112,13 @@ every deposit wait for `SCRUPLE_DEPOSIT_CONFIRMATIONS`.
 
 ## Rake
 
-The real-Scruple table takes `SCRUPLE_RAKE_BPS` (100 = 1%) of each pot that
-sees a flop, at most `SCRUPLE_RAKE_CAP_GRAINS` (3,000) a hand. A hand that ends
+The real-Scruple table takes `SCRUPLE_RAKE_BPS` (250 = 2.5%) of each pot that
+sees a flop, at most `SCRUPLE_RAKE_CAP_GRAINS` (20,000, two big blinds at Silo
+1M) a hand. Until 2026-12-13 it was 1%, at most 3,000. A hand that ends
 before the flop is not raked, and a bet nobody called is returned before the
 rake is worked out. With side pots, each pot pays its share. The amount is
 written to `xsl_rake` in the same transaction as the hand and the table
-snapshot, and the hand history shows it (`Total pot 2000 | Rake 20`). Players
+snapshot, and the hand history shows it (`Total pot 20000 | Rake 500`). Players
 see the rate in the table menu.
 
 Rake is not paid out anywhere: it stops being owed to players, so it shows up

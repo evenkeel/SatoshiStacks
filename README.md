@@ -16,7 +16,7 @@ With `SCRUPLE_ENABLED=true`:
   of being sent, before they confirm. Withdrawals go to any Scruple address the
   player enters, less a flat 1,000-grain fee, are paid only from confirmed
   coins, and are final after two confirmations.
-- The house takes a rake of 1% of each pot that sees a flop, at most 3,000
+- The house takes a rake of 2.5% of each pot that sees a flop, at most 20,000
   grains a hand. Nothing is taken from a hand that ends before the flop.
 - On a Scruple site the page is served with the old name crossed out
   ("~~Satoshi~~ Scruple Stacks"). The files and the Lightning-mode page are unchanged.

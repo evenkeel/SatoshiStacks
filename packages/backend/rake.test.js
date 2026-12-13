@@ -198,7 +198,16 @@ test('a play-money table records no rake income, and the setting survives a snap
 });
 
 test('only the real Scruple table is configured with a rake', () => {
-  assert.deepEqual(config.tableRake('silo1m'), { bps: 100, cap: 3000 });
+  assert.deepEqual(config.tableRake('silo1m'), { bps: 250, cap: 20000 });
+  // What that means at Silo 1M (blinds 5,000/10,000): 2.5% of a pot that sees a
+  // flop, never more than two big blinds, and nothing when there is no flop.
+  const table = config.TABLE_CONFIGS.silo1m;
+  assert.equal(config.tableRake('silo1m').cap, 2 * table.bigBlind);
+  const g = new PokerGame('silo1m', { smallBlind: table.smallBlind, bigBlind: table.bigBlind, minBuyin: table.minBuyin, maxBuyin: table.maxBuyin, rakeBps: 250, rakeCap: 20000 });
+  g.communityCards = ['As', 'Kd', '7c'];
+  assert.deepEqual([20000, 100000, 400000, 800000, 2000000].map(pot => g.computeRake(pot)), [500, 2500, 10000, 20000, 20000]);
+  g.communityCards = [];
+  assert.equal(g.computeRake(2000000), 0, 'no flop, no rake');
   assert.deepEqual(config.tableRake('station100'), { bps: 0, cap: 0 });
   assert.deepEqual(config.tableRake('nope'), { bps: 0, cap: 0 });
 });

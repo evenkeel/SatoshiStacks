@@ -65,7 +65,7 @@ test('a hand played at Silo 1M can be shared by a player who was in it', async (
   assert.equal(game.handInProgress, false);
   const handId = game.getHandId();
   assert.equal(db.getHand(handId).table_id, 'silo1m');
-  assert.equal(game.handRake, 200); // 1% of the 20,000 pot
+  assert.equal(game.handRake, 500); // 2.5% of the 20,000 pot
 
   const path = `/api/my/hands/${handId}/share`;
   const template = (await call(path, alice.token)).data;
@@ -74,7 +74,7 @@ test('a hand played at Silo 1M can be shared by a player who was in it', async (
   const aliceCards = game.players[0].holeCards, bobCards = game.players[1].holeCards;
   assert.ok(template.content.includes(`Dealt to Alice [${aliceCards.join(' ')}]`), 'the sharer\'s own hole cards are in the note');
   assert.match(template.content, /\(5000\/10000\)/);
-  assert.match(template.content, /Total pot 20000 \| Rake 200/);
+  assert.match(template.content, /Total pot 20000 \| Rake 500/);
   assert.ok(template.content.includes(handId));
   assert.ok(!template.content.includes(`Dealt to Bob`), 'the other player is not shown as dealt');
   // Bob's cards appear only if they were shown at showdown, never as "Dealt to".
@@ -93,6 +93,6 @@ test('a hand played at Silo 1M can be shared by a player who was in it', async (
   assert.ok(bobs.content.includes(`Dealt to Bob [${bobCards.join(' ')}]`));
   assert.equal((await call(path, watcher.token)).status, 404);
   // Sharing moved no money and recorded nothing against the hand.
-  assert.equal(db.sumRake(), 200);
+  assert.equal(db.sumRake(), 500);
   assert.equal(db.getHand(handId).nostr_event_id, null);
 });
