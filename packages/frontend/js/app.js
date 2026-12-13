@@ -3111,9 +3111,21 @@ async function copyBuyinInvoice() {
   catch (_) { showToast('Clipboard unavailable. Use your connected wallet or the QR code.'); }
 }
 
+// Why a money action cannot go ahead right now, said truthfully: nobody is
+// signed in, or someone is and the connection is down. A lost connection is
+// also retried here, so pressing the button again shortly afterwards works.
+function walletBlockedReason() {
+  if (!mySessionToken) return 'Sign in to use your account.';
+  if (!socket?.connected) {
+    try { socket?.connect(); } catch (_) { /* the notice below still applies */ }
+    return 'You are signed in, but the connection to the table was lost. Reconnecting — try again in a moment, or reload the page.';
+  }
+  return null;
+}
 async function fetchWalletState() {
   const target = socket, token = mySessionToken, pubkey = myPubkeyHex;
-  if (!target?.connected || !token) throw new Error('Sign in and reconnect to check your balance');
+  if (!token) throw new Error('Sign in to check your balance');
+  if (!target?.connected) throw new Error('Connection lost. Reconnecting — try again in a moment, or reload the page.');
   return new Promise((resolve, reject) => {
     const cleanup = () => { clearTimeout(timer); target.off('wallet-state', receive); target.off('disconnect', disconnected); };
     const timer = setTimeout(() => { cleanup(); reject(new Error('Balance request timed out — try again')); },10000);
@@ -3148,7 +3160,9 @@ function renderCashoutState(state) {
   if (invoice && $('cashoutInvoice')) { $('cashoutInvoice').value=invoice; $('cashoutInvoice').closest('details').open=true; }
 }
 async function startCashout() {
-  if (walletBusy || !socket?.connected || !mySessionToken) { showToast('Sign in and reconnect to view your balance.'); return; }
+  if (walletBusy) return;
+  const blocked = walletBlockedReason();
+  if (blocked) { showToast(blocked); return; }
   walletBusy=true;
   walletView='cashout';
   lastCashoutView='';
@@ -3161,7 +3175,9 @@ async function startCashout() {
   finally { walletBusy=false; }
 }
 async function confirmCashout(usePastedInvoice=false) {
-  if (walletBusy || !socket?.connected || !mySessionToken) return;
+  if (walletBusy) return;
+  const blocked = walletBlockedReason();
+  if (blocked) { showToast(blocked); return; }
   const token=mySessionToken;
   const pasted=$('cashoutInvoice')?.value.trim().replace(/^lightning:/i,'');
   const amountSats=Number($('withdrawalAmount')?.value);
@@ -3197,7 +3213,9 @@ function newRequestId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 async function confirmScrupleCashout() {
-  if (walletBusy || !socket?.connected || !mySessionToken) return;
+  if (walletBusy) return;
+  const blocked = walletBlockedReason();
+  if (blocked) { showToast(blocked); return; }
   const token = mySessionToken;
   const address = ($('scrupleAddress')?.value || '').trim();
   const amount = Number($('withdrawalAmount')?.value);
@@ -3276,9 +3294,35 @@ function showWalletModal(title, bodyHtml) {
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-modal', 'true');
   el.setAttribute('aria-labelledby', 'walletDialogTitle');
+  // Screens laid out in columns get a wide dialog; short ones stay compact.
+  el.firstElementChild.classList.toggle('wide', bodyHtml.includes('class="wallet-wide'));
   el.classList.remove('hidden');
   focusDialog(el);
+  centerWalletModalOverTable();
+  requestAnimationFrame(centerWalletModalOverTable); // again once a QR code or picture has taken its space
 }
+// Where a dialog of this size must move to sit centred on the table, without
+// leaving the window. Rectangles are { left, top, width, height } in window pixels.
+function walletModalOffset(modal, table, windowWidth, windowHeight, margin = 12) {
+  const place = (centre, size, room) => Math.max(margin, Math.min(centre - size / 2, room - size - margin));
+  return {
+    x: Math.round(place(table.left + table.width / 2, modal.width, windowWidth) - modal.left) || 0,
+    y: Math.round(place(table.top + table.height / 2, modal.height, windowHeight) - modal.top) || 0,
+  };
+}
+function centerWalletModalOverTable() {
+  const overlay = $('walletModal'), modal = overlay?.querySelector('.wallet-modal'), table = $('pokerTable');
+  if (!modal) return;
+  modal.style.translate = '';
+  // A phone's dialog fills the screen; only a desktop table has a centre worth aiming at.
+  if (!table || overlay.classList.contains('hidden') || document.body.classList.contains('is-mobile')) return;
+  const m = modal.getBoundingClientRect(), t = table.getBoundingClientRect();
+  if (!m.width || !t.width) return;
+  const { x, y } = walletModalOffset(m, t, window.innerWidth, window.innerHeight);
+  if (x || y) modal.style.translate = `${x}px ${y}px`;
+}
+window.addEventListener('resize', centerWalletModalOverTable);
+window.addEventListener('table-layout-change', centerWalletModalOverTable);
 
 function closeWalletModal() {
   walletRequestPending = false;

@@ -246,3 +246,13 @@ body.poker-app.is-mobile .mobile-account-avatar .account-chip-avatar { display: 
   /* A phone on its side has its menu, chat and status along the top right; the picture takes the free top-left corner. */
   body.poker-app.is-mobile .mobile-account-avatar:not([hidden]) { top: calc(8px + var(--phone-top)); right: auto; left: max(12px, env(safe-area-inset-left)); width: 40px; height: 40px; }
 }
+
+/* Wide money dialogs: columns side by side on a desktop, so nothing scrolls */
+body.poker-app:not(.is-mobile) .wallet-modal.wide { width: min(1080px, calc(100vw - 32px)); max-width: none; padding: 22px 26px 20px; }
+body.poker-app:not(.is-mobile) .wallet-modal.wide:has(.wallet-wide-deposit) { width: min(780px, calc(100vw - 32px)); }
+body.poker-app:not(.is-mobile) .wallet-wide { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 4px 28px; align-items: start; margin-top: 12px; }
+body.poker-app:not(.is-mobile) .wallet-wide > .wallet-col { min-width: 0; }
+body.poker-app:not(.is-mobile) .wallet-wide > .wallet-col > :first-child { margin-top: 0; }
+body.poker-app:not(.is-mobile) .wallet-wide-deposit { grid-template-columns: minmax(0, 1fr) 280px; }
+body.poker-app:not(.is-mobile) .wallet-wide-deposit > .wallet-col-qr { grid-column: 2; grid-row: 1 / span 2; }
+body.poker-app:not(.is-mobile) .wallet-wide-deposit > .wallet-col-notes { grid-column: 1; }

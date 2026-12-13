@@ -44,21 +44,21 @@
   }
   function depositHTML(scruple, neededGrains) {
     const confirmations = Number(scruple.depositConfirmations) || 2;
-    let body = '';
+    let body = '<div class="wallet-wide wallet-wide-deposit"><section class="wallet-col">';
     body += identityHTML(scruple.account);
     if (neededGrains > 0) body += `<p class="wallet-status" role="status">You need ${gr(neededGrains)} more for that buy-in.</p>`;
-    body += `<p class="wallet-status">Send Scruple (XSL) to the address below. It belongs to this account alone: whatever arrives there is credited to the account shown above. It is yours for good; you can use it again.</p>`
-      + `<div class="wallet-qr" id="scrupleDepositQR"></div>`
+    body += `<p class="wallet-status">Send Scruple (XSL) to the address on this screen. It belongs to this account alone: whatever arrives there is credited to the account shown above. It is yours for good; you can use it again.</p></section>`
+      + `<section class="wallet-col wallet-col-qr"><div class="wallet-qr" id="scrupleDepositQR"></div>`
       + `<p class="wallet-address" id="scrupleDepositAddress">${esc(scruple.depositAddress)}</p>`
-      + `<button class="wallet-btn" data-action="copy-scruple-address">Copy address</button>`
-      + `<p class="wallet-status">${scruple.instantDepositsAll
+      + `<button class="wallet-btn" data-action="copy-scruple-address">Copy address</button></section>`
+      + `<section class="wallet-col wallet-col-notes"><p class="wallet-status">${scruple.instantDepositsAll
           ? `Your deposit is credited within seconds of being sent, and you can play right away. Withdrawing it becomes possible once it has ${confirmations} confirmation${confirmations === 1 ? '' : 's'}, about ${confirmations * 5} minutes.`
           : Number(scruple.instantDepositMaxGrains) > 0
           ? `Deposits up to ${gr(scruple.instantDepositMaxGrains)} are credited within seconds. Larger ones are credited after ${confirmations} confirmation${confirmations === 1 ? '' : 's'}, about ${confirmations * 5} minutes.`
           : `Your account is credited after ${confirmations} confirmation${confirmations === 1 ? '' : 's'}, about ${confirmations * 5} minutes.`} Smallest deposit: ${gr(scruple.minDepositGrains || 5000)}. 1 XSL is ${gr(100000000)}.</p>`
       + `<p class="wallet-status wallet-custody">Send only Scruple on the ${esc(scruple.network || 'mainnet')} network. Anything else sent to this address is lost.</p>`
       + `<div id="scrupleIncoming">${incomingHTML(scruple)}</div>`;
-    return body + '<button class="login-back-btn" data-action="refresh-cashout">Back to account</button>';
+    return body + '<button class="login-back-btn" data-action="refresh-cashout">Back to account</button></section></div>';
   }
 
   // The account view when the site's money is Scruple (grains).
@@ -77,6 +77,7 @@
     let body = `<p class="wallet-amount wallet-balance-card">Available account balance<br><b class="wallet-balance">${gr(available)}</b><br><span class="wallet-balance-coins">${amounts.coins(available)}</span></p>`;
     body += identityHTML(state.account, state.userId);
     if (connection) body += `<p class="wallet-status wallet-connection is-${esc(state.lightningStatus)}" role="status">${connection}</p>`;
+    let withdraw = '', activity = '';
     if (state.lightningStatus === 'disabled') body += '<a class="wallet-btn" href="/">Go to the Scruple table</a>';
     else {
       body += `<ul class="wallet-history" aria-label="Funds summary"><li><span>At this table</span><span>${gr(state.tableStackSats || 0)}</span></li><li><span>Pending withdrawals</span><span>${gr(reserved)}</span></li></ul>`;
@@ -88,23 +89,25 @@
 
       const fee = Number(s.withdrawalFeeGrains) || 0, min = Number(s.minWithdrawalGrains) || 0;
       const max = Math.min(available, Number(s.maxWithdrawalGrains) || available);
-      if (state.error) body += `<p class="wallet-status" role="status">${esc(state.error)}</p>`;
-      else if (!state.withdrawalsEnabled) body += `<button class="wallet-btn secondary" disabled>Withdraw Scruple</button>${state.lightningStatus !== 'ready' ? '' : '<p class="wallet-status" role="status">Withdrawals are temporarily unavailable. Your balance stays recorded. This view will check again automatically.</p>'}`;
-      else if (available >= min && available > 0) body += `<div class="wallet-amount">Withdraw to your Scruple wallet</div><p class="wallet-status">Only your available account balance can be withdrawn. Scruple at a table must be returned to your account first.</p>
+      if (state.error) withdraw += `<p class="wallet-status" role="status">${esc(state.error)}</p>`;
+      else if (!state.withdrawalsEnabled) withdraw += `<button class="wallet-btn secondary" disabled>Withdraw Scruple</button>${state.lightningStatus !== 'ready' ? '' : '<p class="wallet-status" role="status">Withdrawals are temporarily unavailable. Your balance stays recorded. This view will check again automatically.</p>'}`;
+      else if (available >= min && available > 0) withdraw += `<div class="wallet-amount">Withdraw to your Scruple wallet</div><p class="wallet-status">Only your available account balance can be withdrawn. Scruple at a table must be returned to your account first.</p>
         <label for="scrupleAddress">Your Scruple address</label><input id="scrupleAddress" class="wallet-invoice-input" type="text" placeholder="${prefix(s.network)}…" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="200">
         <label for="withdrawalAmount">Amount in grains</label><input id="withdrawalAmount" class="wallet-invoice-input wallet-grains-input" type="number" min="${min}" max="${max}" step="1" value="${max}">
         <p class="wallet-status">A network fee of ${gr(fee)} comes out of this amount. Smallest withdrawal: ${gr(min)}. Payments usually arrive within ${(Number(s.withdrawalConfirmations) || 2) * 5 + 5} minutes.</p>
         <button class="wallet-btn" data-action="confirm-scruple-cashout">Withdraw Scruple</button>`;
-      else if (available > 0) body += `<p class="wallet-status">The smallest withdrawal is ${gr(min)}.</p>`;
-      else if (!reserved) body += '<p class="wallet-status">No funds are available to withdraw.</p>';
-      if (reserved > 0) body += `<p class="wallet-status" role="status">${gr(reserved)} is on its way out. A payment is final after ${Number(s.withdrawalConfirmations) || 2} confirmations; you can close this window and return later. A pending payment cannot be sent again as a new withdrawal.</p>`;
+      else if (available > 0) withdraw += `<p class="wallet-status">The smallest withdrawal is ${gr(min)}.</p>`;
+      else if (!reserved) withdraw += '<p class="wallet-status">No funds are available to withdraw.</p>';
+      if (reserved > 0) withdraw += `<p class="wallet-status" role="status">${gr(reserved)} is on its way out. A payment is final after ${Number(s.withdrawalConfirmations) || 2} confirmations; you can close this window and return later. A pending payment cannot be sent again as a new withdrawal.</p>`;
     }
     const sent = p => p.status === 'in_flight' ? (p.txid ? 'Sent · confirming' : 'In line to send') : (labels[p.status] || 'Checking status');
-    if (history.length) body += `<h2 class="wallet-history-title">Recent withdrawals</h2><ul class="wallet-history">${history.map(p=>`<li><span>${gr(p.amount_sats)}${p.txid ? `<br><small class="wallet-txid" title="${esc(p.txid)}">tx ${esc(shortId(p.txid))}</small>` : ''}</span><span>${esc(sent(p))}</span></li>`).join('')}</ul>`;
-    if (state.transfers?.length) body += `<h2 class="wallet-history-title">Account activity</h2><ul class="wallet-history">${state.transfers.map(t => `<li><span>${esc(transferNames[t.kind] || t.kind)}</span><span>${gr(t.amount_sats)}</span></li>`).join('')}</ul>`;
-    if (!state.transfers?.length && !history.length && !(s.incoming || []).length) body += '<p class="wallet-status">No account activity yet.</p>';
-    body += '<p class="wallet-status wallet-custody"><s class="brand-old">Satoshi</s><span class="brand-new">Scruple</span>Stacks holds this Scruple for you. Keep access to your Nostr signing key; it controls access to this account.</p>';
-    return body + '<button class="login-back-btn" data-action="refresh-cashout">Refresh balance</button>';
+    if (history.length) activity += `<h2 class="wallet-history-title">Recent withdrawals</h2><ul class="wallet-history">${history.map(p=>`<li><span>${gr(p.amount_sats)}${p.txid ? `<br><small class="wallet-txid" title="${esc(p.txid)}">tx ${esc(shortId(p.txid))}</small>` : ''}</span><span>${esc(sent(p))}</span></li>`).join('')}</ul>`;
+    if (state.transfers?.length) activity += `<h2 class="wallet-history-title">Account activity</h2><ul class="wallet-history">${state.transfers.map(t => `<li><span>${esc(transferNames[t.kind] || t.kind)}</span><span>${gr(t.amount_sats)}</span></li>`).join('')}</ul>`;
+    if (!state.transfers?.length && !history.length && !(s.incoming || []).length) activity += '<p class="wallet-status">No account activity yet.</p>';
+    activity += '<p class="wallet-status wallet-custody"><s class="brand-old">Satoshi</s><span class="brand-new">Scruple</span>Stacks holds this Scruple for you. Keep access to your Nostr signing key; it controls access to this account.</p>';
+    activity += '<button class="login-back-btn" data-action="refresh-cashout">Refresh balance</button>';
+    // Side by side on a wide screen, one after another on a phone.
+    return `<div class="wallet-wide"><section class="wallet-col" aria-label="Your account">${body}</section>${withdraw ? `<section class="wallet-col" aria-label="Withdraw">${withdraw}</section>` : ''}<section class="wallet-col" aria-label="Activity">${activity}</section></div>`;
   }
 
   function cashoutHTML(state) {
