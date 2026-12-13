@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#141a33">
+<title>Under construction – Satoshi Stacks</title>
+<link rel="icon" href="/img/brand-icon.svg?v=2" type="image/svg+xml">
+<style>
+@font-face { font-family: 'Lilita One'; font-style: normal; font-weight: 400; font-display: swap; src: url('/fonts/lilita-one-latin-400.woff2') format('woff2'); }
+@font-face { font-family: 'Nunito'; font-style: normal; font-weight: 200 1000; font-display: swap; src: url('/fonts/nunito-latin-wght.woff2') format('woff2'); }
+:root { --ink: #1a1a2e; --night: #0b0e20; --panel-line: #3c4890; --sun: #ffc72c; --pink: #ff2e7e; --paper: #fff8e7; --soft: #b9c1ea; --felt: #3f8478; }
+* { box-sizing: border-box; }
+html, body { height: 100%; overflow-x: hidden; }
+body {
+  margin: 0; color: var(--paper);
+  font-family: 'Nunito', ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+  background:
+    repeating-linear-gradient(45deg, #ffffff07 0 1px, transparent 1px 34px),
+    repeating-linear-gradient(-45deg, #ffffff07 0 1px, transparent 1px 34px),
+    radial-gradient(120% 90% at 50% 0%, #3a2f5e 0%, #1b2147 45%, #0d1130 100%);
+}
+main {
+  position: relative; z-index: 2; min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: clamp(8px, 2vh, 20px); padding: calc(3vh + 74px + env(safe-area-inset-top)) 20px calc(3vh + 74px + env(safe-area-inset-bottom)); text-align: center;
+}
+.logo { height: clamp(72px, 15vh, 140px); width: auto; max-width: 70vw; filter: drop-shadow(0 6px 0 #0b0e2066); }
+
+/* The sign hanging on the door */
+.sign {
+  position: relative; width: min(560px, 100%); padding: clamp(18px, 3.4vh, 30px) clamp(18px, 4vw, 34px) clamp(20px, 3.6vh, 32px);
+  background: linear-gradient(170deg, #252e60, #161c40 70%); border: 2px solid var(--panel-line); border-radius: 22px;
+  box-shadow: 0 8px 0 var(--night), 0 26px 60px #000a; transform: rotate(-1.2deg);
+}
+.sign::before, .sign::after { /* the two bolts holding it up */
+  content: ''; position: absolute; top: 12px; width: 12px; height: 12px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #fff6d0, #c99700 70%); box-shadow: 0 2px 0 var(--night);
+}
+.sign::before { left: 14px; } .sign::after { right: 14px; }
+.kicker {
+  display: inline-block; margin: 0 0 8px; padding: 3px 12px; border-radius: 999px; background: var(--sun); color: var(--ink);
+  font-weight: 900; font-size: 12px; letter-spacing: 1.6px; text-transform: uppercase; box-shadow: 0 3px 0 var(--night);
+}
+h1 {
+  margin: 0; font: 400 clamp(32px, min(8.4vw, 7.6vh), 62px)/1 'Lilita One', 'Nunito', ui-rounded, sans-serif; letter-spacing: .5px; color: var(--sun);
+  text-shadow: 0 3px 0 var(--ink), 3px 6px 0 var(--night);
+}
+.lead { margin: 14px auto 0; max-width: 30em; font-size: clamp(15px, 2.4vw, 18px); font-weight: 700; line-height: 1.5; color: var(--paper); }
+.lead strong { color: var(--sun); font-weight: 900; }
+.soon {
+  display: inline-block; margin: 16px 0 0; font: 400 clamp(26px, 6vw, 40px)/1 'Lilita One', 'Nunito', ui-rounded, sans-serif; color: var(--paper);
+  text-shadow: 2px 2px 0 var(--pink), 0 5px 0 var(--ink); transform: rotate(-3deg);
+}
+.note { margin: 16px auto 0; padding-top: 12px; max-width: 34em; border-top: 2px dashed #3c4890; font-size: 13px; font-weight: 700; line-height: 1.5; color: var(--soft); }
+
+/* The crew */
+.crew { display: flex; align-items: flex-end; justify-content: center; gap: 10px; margin-top: 16px; }
+.crew svg { display: block; height: clamp(64px, 12vh, 92px); width: auto; }
+.crew .worker { animation: bob 2.6s ease-in-out infinite; transform-origin: 50% 100%; }
+@keyframes bob { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg) translateY(-2px); } }
+
+/* Caution tape */
+.tape {
+  position: fixed; z-index: 1; left: -12vw; width: 124vw; height: clamp(34px, 6vh, 52px); overflow: hidden; display: flex; align-items: center;
+  background:
+    repeating-linear-gradient(-45deg, var(--ink) 0 14px, transparent 14px 28px) top / 100% 7px no-repeat,
+    repeating-linear-gradient(-45deg, var(--ink) 0 14px, transparent 14px 28px) bottom / 100% 7px no-repeat,
+    var(--sun);
+  box-shadow: 0 5px 0 #0b0e2099, 0 14px 26px #0008;
+}
+.tape span {
+  flex: 0 0 auto; white-space: nowrap; padding-right: 0; color: var(--ink);
+  font: 400 clamp(14px, 2.6vh, 21px)/1 'Lilita One', 'Nunito', ui-rounded, sans-serif; letter-spacing: 2px; text-transform: uppercase;
+  animation: slide 38s linear infinite;
+}
+.tape.back span { animation-direction: reverse; animation-duration: 46s; }
+@keyframes slide { from { transform: translateX(0); } to { transform: translateX(-100%); } }
+.tape-1 { top: calc(3vh + env(safe-area-inset-top)); transform: rotate(-4deg); }
+.tape-2 { bottom: calc(3vh + env(safe-area-inset-bottom)); transform: rotate(3deg); }
+.tape-3 { top: 46vh; left: -62vw; transform: rotate(-58deg); opacity: .96; }
+.tape-4 { top: 46vh; left: 38vw; transform: rotate(58deg); opacity: .96; }
+@media (max-width: 760px) { .tape-3, .tape-4 { display: none; } main { padding-top: calc(3vh + 62px + env(safe-area-inset-top)); padding-bottom: calc(3vh + 62px + env(safe-area-inset-bottom)); } }
+@media (max-height: 560px) {
+  .tape-3, .tape-4, .crew, .note, .logo { display: none; }
+  .tape-1 { top: 1vh; } .tape-2 { bottom: 1vh; }
+  main { padding-top: calc(1vh + 52px); padding-bottom: calc(1vh + 52px); }
+  .sign { padding-top: 14px; padding-bottom: 16px; } .lead { margin-top: 8px; } .soon { margin-top: 10px; }
+}
+@media (prefers-reduced-motion: reduce) { .tape span, .crew .worker { animation: none; } }
+</style>
+</head>
+<body>
+<div class="tape tape-1" aria-hidden="true"><span>Under construction ● ecash incoming ● hard hats on ● mind the chips ● Under construction ● ecash incoming ● hard hats on ● mind the chips ● Under construction ● ecash incoming ● hard hats on ● mind the chips ●&nbsp;</span><span>Under construction ● ecash incoming ● hard hats on ● mind the chips ● Under construction ● ecash incoming ● hard hats on ● mind the chips ● Under construction ● ecash incoming ● hard hats on ● mind the chips ●&nbsp;</span></div>
+<div class="tape tape-3" aria-hidden="true"><span>Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ●&nbsp;</span><span>Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ●&nbsp;</span></div>
+<div class="tape tape-4 back" aria-hidden="true"><span>Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ●&nbsp;</span><span>Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ● Caution ● wet felt ●&nbsp;</span></div>
+<main>
+  <img class="logo" src="/img/scruple-wordmark.svg?v=2" alt="Scruple Stacks, formerly Satoshi Stacks" width="436" height="184">
+  <section class="sign" aria-labelledby="headline">
+    <p class="kicker">Table closed for a refit</p>
+    <h1 id="headline">Under construction</h1>
+    <p class="lead">We're wiring <strong>ecash</strong> into the table. The felt is rolled up, the chips are stacked, and the crew is hard at it.</p>
+    <p class="soon">Come back soon!</p>
+    <div class="crew" aria-hidden="true">
+      <!-- A traffic cone -->
+      <svg viewBox="0 0 60 72"><path d="M6 66h48l-4-8H10z" fill="#1a1a2e"/><path d="M24 8h12l12 50H12z" fill="#f26522" stroke="#1a1a2e" stroke-width="3" stroke-linejoin="round"/><path d="M20.6 26h18.8l2.9 12H17.7z" fill="#fff8e7"/><path d="M5 60h50v7a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3z" fill="#f26522" stroke="#1a1a2e" stroke-width="3" stroke-linejoin="round"/></svg>
+      <!-- A chip in a hard hat -->
+      <svg class="worker" viewBox="0 0 96 96"><circle cx="48" cy="56" r="34" fill="#22b8a7" stroke="#1a1a2e" stroke-width="4"/><g stroke="#fff8e7" stroke-width="6" stroke-linecap="butt" opacity=".9"><path d="M48 22v9M48 81v9M14 56h9M73 56h9M24 32l6.4 6.4M65.6 73.6L72 80M24 80l6.4-6.4M65.6 38.4L72 32"/></g><circle cx="48" cy="56" r="22" fill="#c9f5ee" stroke="#1a1a2e" stroke-width="3"/><circle cx="40" cy="54" r="3.2" fill="#1a1a2e"/><circle cx="56" cy="54" r="3.2" fill="#1a1a2e"/><path d="M40 63q8 7 16 0" fill="none" stroke="#1a1a2e" stroke-width="3" stroke-linecap="round"/><circle cx="34" cy="61" r="3" fill="#ff5c8a" opacity=".55"/><circle cx="62" cy="61" r="3" fill="#ff5c8a" opacity=".55"/><path d="M18 34a30 26 0 0 1 60 0z" fill="#ffc72c" stroke="#1a1a2e" stroke-width="4" stroke-linejoin="round"/><path d="M42 9h12v25H42z" fill="#ffc72c" stroke="#1a1a2e" stroke-width="4" stroke-linejoin="round"/><path d="M10 33h76a4 4 0 0 1 0 8H10a4 4 0 0 1 0-8z" fill="#ffc72c" stroke="#1a1a2e" stroke-width="4"/></svg>
+      <!-- A second cone -->
+      <svg viewBox="0 0 60 72"><path d="M6 66h48l-4-8H10z" fill="#1a1a2e"/><path d="M24 8h12l12 50H12z" fill="#f26522" stroke="#1a1a2e" stroke-width="3" stroke-linejoin="round"/><path d="M20.6 26h18.8l2.9 12H17.7z" fill="#fff8e7"/><path d="M5 60h50v7a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3z" fill="#f26522" stroke="#1a1a2e" stroke-width="3" stroke-linejoin="round"/></svg>
+    </div>
+    <p class="note">Already have grains with us? They're safe and on the books. The cashier reopens with the table.</p>
+  </section>
+</main>
+<div class="tape tape-2 back" aria-hidden="true"><span>Come back soon ● ecash incoming ● pardon our dust ● Come back soon ● ecash incoming ● pardon our dust ● Come back soon ● ecash incoming ● pardon our dust ● Come back soon ● ecash incoming ● pardon our dust ●&nbsp;</span><span>Come back soon ● ecash incoming ● pardon our dust ● Come back soon ● ecash incoming ● pardon our dust ● Come back soon ● ecash incoming ● pardon our dust ● Come back soon ● ecash incoming ● pardon our dust ●&nbsp;</span></div>
+<script src="/js/under-construction.js?v=1" defer></script>
+</body>
+</html>

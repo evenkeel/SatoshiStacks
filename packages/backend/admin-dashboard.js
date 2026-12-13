@@ -62,6 +62,7 @@
 
     // Load dashboard
     async function loadDashboard() {
+      loadSite();
       loadMoney();
       loadOverview();
       loadPlayers();
@@ -465,6 +466,29 @@
       }
     }
 
+    // ---- Site open / closed for construction ---------------------------------
+    async function loadSite() {
+      const el = document.getElementById('siteBanner');
+      try {
+        const s = await adminFetch('/api/admin/site').then(r => r.json());
+        if (s.success === false) throw new Error(s.error);
+        el.innerHTML = s.closed
+          ? `<div class="money-banner warn">🚧 The site is CLOSED: visitors see the "under construction" screen and nobody can sit down${s.since ? ` (since ${esc(new Date(s.since).toLocaleString())})` : ''}. <button class="btn btn-unban" data-action="site-open" style="margin-left:10px">Reopen the site</button></div>`
+          : `<div class="money-banner good">The site is open. <button class="btn btn-ban" data-action="site-close" style="margin-left:10px">Close for construction</button></div>`;
+      } catch (error) {
+        el.innerHTML = `<div class="money-banner bad">Could not read whether the site is open: ${esc(error.message)}</div>`;
+      }
+    }
+    async function setSiteClosed(closed) {
+      if (!confirm(closed
+        ? 'Close the site?\n\nEvery visitor will see the "under construction" screen and nobody will be able to sit down until you reopen it.'
+        : 'Reopen the site?\n\nThe table and the cashier become available to everyone again.')) return;
+      const res = await adminFetch('/api/admin/site', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ closed }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) alert(data.error || 'Could not change it.');
+      loadSite();
+    }
+
     async function resetBreaker() {
       if (!confirm('Resume deposits, withdrawals and buy-ins?\n\nOnly do this once you know why payments were paused.')) return;
       const res = await adminFetch('/api/admin/breaker/reset', { method: 'POST' });
@@ -534,6 +558,7 @@
 
     // Refresh all
     function refreshAll() {
+      loadSite();
       loadMoney();
       loadAccounts();
       loadOverview();
@@ -558,6 +583,8 @@
       else if (action === 'view-hands') viewPlayerHands(btn.dataset.userid);
       else if (action === 'unban-ip') unbanIpFunction(btn.dataset.ip);
       else if (action === 'reset-breaker') resetBreaker();
+      else if (action === 'site-close') setSiteClosed(true);
+      else if (action === 'site-open') setSiteClosed(false);
       else if (action === 'search-accounts') searchAccounts();
       else if (action === 'view-account') { e.preventDefault(); viewAccount(btn.dataset.userid); }
     });
@@ -567,6 +594,7 @@
     // Auto-refresh every 30 seconds
     setInterval(() => {
       if (authToken) {
+        loadSite();
         loadOverview();
         if (document.getElementById('money').classList.contains('active')) loadMoney();
       }

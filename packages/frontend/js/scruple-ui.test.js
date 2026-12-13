@@ -190,7 +190,7 @@ test('pages are stamped with their version, never served stale, and told when th
   assert.match(server, /<meta name="app-version" content="\$\{config\.RELEASE_VERSION\}">/);
   assert.match(server, /res\.set\('Cache-Control', 'no-cache'\)/);
   const sockets = fs.readFileSync(require.resolve('../../backend/socket-handlers.js'), 'utf8');
-  assert.match(sockets, /socket\.emit\('server-version', \{ version: config\.RELEASE_VERSION \}\)/);
+  assert.match(sockets, /socket\.emit\('server-version', \{ version: siteStatus\.pageVersion\(config\.RELEASE_VERSION\) \}\)/);
   const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
   const code = app.slice(app.indexOf('function handleServerVersion('), app.indexOf('function showUpdateNotice('));
   const seen = [];

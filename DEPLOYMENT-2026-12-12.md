@@ -263,6 +263,29 @@ live site before the change. Rehearsed on the private devnet (three hands,
 table reports `rakeBps` 250 and `rakeCap` 20000 to players, the admin view
 shows the same, and the wallet figures are unchanged by the switch.
 
+A fourteenth release followed at 01:54:38 UTC: commit `081e4fa` (branch
+`under-construction`) in `/opt/satoshistacks-releases/081e4fa`, backup
+`/var/backups/satoshistacks/release-20261213T015438Z`, 486 tests passed on the
+server first. It is the running release; its rollback returns to `e37d6cd`.
+It adds the "under construction" screen and the owner's switch for it (see
+"Closing the site" in the runbook).
+
+**The site was then closed at 01:54:41 UTC at the owner's request**, while
+Scruple's ecash is being built in: `POST /api/admin/site {"closed": true}`
+on the server. Checked from outside: `/`, `/silo1m`, `/silo1000`,
+`/station100` and unknown addresses all show the construction screen (served
+`no-store`, matching the commit); `/health`, `/api/site-status` and the Nostr
+name lookup answer as before; a connection is told version
+`081e4fa1c634-closed` and its seat and buy-in requests are refused. The switch
+survives restarts and releases; reopening is the button at the top of the
+admin page.
+
+Money at that moment: the owner had deposited a further 10,000,000 grains to
+his account at 01:25 UTC (transaction `018bb505…1caa62`, confirmed in block
+2,484), and 10,000,000 more had arrived at a wallet address that is not a
+player's, so it counts as spare. Wallet 20,911,772, owed 10,411,112 (all of it
+in the owner's account, nobody seated), spare 10,500,660, books difference 0.
+
 ## What changed for players
 
 - The home page goes to **Silo 1000**, a 500/1,000-grain table with a 20,000 to
