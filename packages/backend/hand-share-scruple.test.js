@@ -1,6 +1,6 @@
 'use strict';
 // Sharing a hand played at the real Scruple table. The hand is dealt and
-// settled by the real engine at Silo 1000 (blinds 500/1,000, rake on), then
+// settled by the real engine at Silo 1M (blinds 5,000/10,000, rake on), then
 // shared through the same route the live site uses.
 Object.assign(process.env, {
   SATOSHISTACKS_DB_PATH: ':memory:',
@@ -45,15 +45,15 @@ async function call(path, token, body) {
   return { status: response.status, data: await response.json() };
 }
 
-test('a hand played at Silo 1000 can be shared by a player who was in it', async () => {
-  assert.equal(config.isRealMoney('silo1000'), true);
+test('a hand played at Silo 1M can be shared by a player who was in it', async () => {
+  assert.equal(config.isRealMoney('silo1m'), true);
   const alice = player('Alice'), bob = player('Bob'), watcher = player('Watcher');
-  const table = config.TABLE_CONFIGS.silo1000, rake = config.tableRake('silo1000');
-  game = new PokerGame('silo1000', { smallBlind: table.smallBlind, bigBlind: table.bigBlind, minBuyin: table.minBuyin, maxBuyin: table.maxBuyin,
+  const table = config.TABLE_CONFIGS.silo1m, rake = config.tableRake('silo1m');
+  game = new PokerGame('silo1m', { smallBlind: table.smallBlind, bigBlind: table.bigBlind, minBuyin: table.minBuyin, maxBuyin: table.maxBuyin,
     realMoney: true, rakeBps: rake.bps, rakeCap: rake.cap });
   game.startActionTimer = () => {}; game.deductTimeBank = () => {};
-  game.addPlayer(alice.pubkey, 'Alice', { initialStack: 100000, preferredSeat: 0 });
-  game.addPlayer(bob.pubkey, 'Bob', { initialStack: 100000, preferredSeat: 1 });
+  game.addPlayer(alice.pubkey, 'Alice', { initialStack: table.maxBuyin, preferredSeat: 0 });
+  game.addPlayer(bob.pubkey, 'Bob', { initialStack: table.maxBuyin, preferredSeat: 1 });
   clearTimeout(game.handStartTimeout); game.handStartTimeout = null;
   // The real engine deals, both check it down, and the hand is settled to the database.
   game.startNewHand();
@@ -64,17 +64,17 @@ test('a hand played at Silo 1000 can be shared by a player who was in it', async
   }
   assert.equal(game.handInProgress, false);
   const handId = game.getHandId();
-  assert.equal(db.getHand(handId).table_id, 'silo1000');
-  assert.equal(game.handRake, 20);
+  assert.equal(db.getHand(handId).table_id, 'silo1m');
+  assert.equal(game.handRake, 200); // 1% of the 20,000 pot
 
   const path = `/api/my/hands/${handId}/share`;
   const template = (await call(path, alice.token)).data;
   assert.equal(template.success, true);
-  assert.deepEqual(template.tags, [['t', 'poker'], ['t', 'hand-history'], ['t', 'scruplestacks'], ['subject', 'Poker hand at Silo 1000']]);
+  assert.deepEqual(template.tags, [['t', 'poker'], ['t', 'hand-history'], ['t', 'scruplestacks'], ['subject', 'Poker hand at Silo 1M']]);
   const aliceCards = game.players[0].holeCards, bobCards = game.players[1].holeCards;
   assert.ok(template.content.includes(`Dealt to Alice [${aliceCards.join(' ')}]`), 'the sharer\'s own hole cards are in the note');
-  assert.match(template.content, /\(500\/1000\)/);
-  assert.match(template.content, /Total pot 2000 \| Rake 20/);
+  assert.match(template.content, /\(5000\/10000\)/);
+  assert.match(template.content, /Total pot 20000 \| Rake 200/);
   assert.ok(template.content.includes(handId));
   assert.ok(!template.content.includes(`Dealt to Bob`), 'the other player is not shown as dealt');
   // Bob's cards appear only if they were shown at showdown, never as "Dealt to".
@@ -93,6 +93,6 @@ test('a hand played at Silo 1000 can be shared by a player who was in it', async
   assert.ok(bobs.content.includes(`Dealt to Bob [${bobCards.join(' ')}]`));
   assert.equal((await call(path, watcher.token)).status, 404);
   // Sharing moved no money and recorded nothing against the hand.
-  assert.equal(db.sumRake(), 20);
+  assert.equal(db.sumRake(), 200);
   assert.equal(db.getHand(handId).nostr_event_id, null);
 });

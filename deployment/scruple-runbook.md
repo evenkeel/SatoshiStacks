@@ -17,12 +17,20 @@ what to do when something sticks. Lightning is unchanged and described in
 One real-money currency per running server. `SCRUPLE_ENABLED=true` and
 `REALMONEY_ENABLED=true` together stop the server at startup. In Scruple mode:
 
-- **Silo 1000** (`/silo1000`) is the real-money table: blinds 500/1,000 grains,
-  buy-in 20,000 to 100,000 grains. 100,000,000 grains are 1 XSL.
+- **Silo 1M** (`/silo1m`) is the real-money table: blinds 5,000/10,000 grains,
+  buy-in 200,000 to 1,000,000 grains. 100,000,000 grains are 1 XSL. It replaced
+  Silo 1000 (500/1,000) on 2026-12-13; `/silo1000` redirects to it.
 - **Station 100** stays up as a play-money table.
 - `satoshistacks.com/` and every other address outside the app redirect to
-  `/silo1000`. The old landing page file stays on the server but is not served. More tables are added in
+  `/silo1m`. The old landing page file stays on the server but is not served. More tables are added in
   `TABLE_CONFIGS` (both `config.js` and the page's `app.js`) and in Nginx.
+- **Changing or removing a table.** A table's chips live in its saved state,
+  and a saved state is restored with the stakes it was saved with. So a table
+  is never edited in place: give the new one a new id, and list the old one in
+  `RETIRED_TABLES` in `config.js`. On start-up the stacks still at a retired
+  table go back to their owners' accounts (`services/retired-tables.js`); a
+  table saved in the middle of a hand stops the start instead, so the previous
+  release can finish it. The go-live script also refuses while anyone is seated.
 - Accounts are held in grains in tables prefixed `xsl_` (`xsl_ledger_entries`,
   `xsl_wallet_credits`, `xsl_account_transfers`, `xsl_deposit_addresses`,
   `xsl_withdrawal_txs`). The Lightning tables are not read or written, so sats
@@ -231,13 +239,13 @@ Set `ALERT_NTFY_URL` or `ALERT_NOSTR_NPUB`. Without one, alerts only reach the l
 4. **Settings.** Fill the Scruple section of `.env` (see `.env.example`). Set
    `REALMONEY_ENABLED=false`, an explicit `CORS_ORIGIN`, the two caps and an
    alert channel.
-5. **Nginx.** `/silo1000` must proxy to the app like `/station100`, and
-   `location = /` should redirect to `/silo1000`. `nginx-live.conf` shows both.
+5. **Nginx.** `/silo1m` must proxy to the app like `/station100`, and
+   `location = /` should redirect to `/silo1m`. `nginx-live.conf` shows both.
    [scruple-go-live.sh](scruple-go-live.sh) does steps 4 to 6 for a prepared
    release: it checks the node, helper and wallet, refuses while anyone is
    seated, backs everything up, switches PM2, returns to the previous release
    by itself if the wallet does not come up, then edits Nginx.
-6. **Check.** `/health` is 200, `/api/tables` shows `silo1000` with
+6. **Check.** `/health` is 200, `/api/tables` shows `silo1m` with
    `depositsEnabled: true`, and the admin wallet view shows `status.ok: true`.
 7. **Float and first deposit.** Send the float, then make one small deposit and
    one small withdrawal yourself before telling anyone.

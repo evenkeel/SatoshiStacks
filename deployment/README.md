@@ -22,8 +22,9 @@
 
 | URL                                | Serves                          |
 |------------------------------------|---------------------------------|
-| `satoshistacks.com/`               | Redirects to `/silo1000` (since 2026-12-12) |
-| `satoshistacks.com/silo1000`        | Scruple table, real grains (see scruple-runbook.md) |
+| `satoshistacks.com/`               | Redirects to `/silo1m` |
+| `satoshistacks.com/silo1m`          | Scruple table, real grains (see scruple-runbook.md) |
+| `satoshistacks.com/silo1000`        | The earlier Scruple table; redirects to `/silo1m` (since 2026-12-13) |
 | `satoshistacks.com/station100`      | Original table, play money while the site runs on Scruple |
 | `satoshistacks.com/admin`           | Operator dashboard (admin token) |
 | any other path                     | Coming Soon landing page (file unchanged) |

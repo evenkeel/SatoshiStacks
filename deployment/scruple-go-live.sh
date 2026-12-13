@@ -26,7 +26,7 @@ PASSFILE=/root/scruple-hot-wallet.passphrase
 COOKIE=/var/lib/scruple/mainnet/.cookie
 TELLER=/opt/scruple-teller/scruple-teller
 NGINX_SITE=/etc/nginx/sites-available/satoshistacks
-TABLE_ROUTE=silo1000
+TABLE_ROUTE=silo1m
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 BACKUP=/var/backups/satoshistacks/release-$STAMP
 
@@ -119,6 +119,26 @@ PY
 rollback() {
   say "going back to the previous release"
   pm2 delete satoshistacks >/dev/null 2>&1 || true
+  # The release being abandoned may have saved the state of a table the previous
+  # release does not know, and that release refuses to start on one. An empty
+  # state is removed; one that holds players is left for a person to settle.
+  runuser -u "$APP_USER" -- python3 - "$DB" "$PREV/packages/backend/config.js" <<'PY' || say "WARNING: could not check saved table states before going back"
+import json, re, sqlite3, sys
+db, config = sys.argv[1:3]
+known = set(re.findall(r"\bid: '([a-z0-9]+)'", open(config).read()))
+assert known, "no tables found in the previous release's configuration"
+con = sqlite3.connect(db)
+for table_id, snapshot in con.execute("SELECT table_id, snapshot FROM hand_snapshots").fetchall():
+    if table_id in known:
+        continue
+    state = json.loads(snapshot)
+    if any(state.get("players") or []) or state.get("handInProgress"):
+        print(f"[go-live] WARNING: the saved state of {table_id} holds players and the previous release does not know that table; left in place")
+        continue
+    con.execute("DELETE FROM hand_snapshots WHERE table_id=?", (table_id,))
+    print(f"[go-live] removed the empty saved state of {table_id}, which the previous release does not know")
+con.commit()
+PY
   pm2 start "$BACKUP/rollback.config.json" >/dev/null
   pm2 save >/dev/null
   fail "$1 (previous release restored; nothing else was changed)"
@@ -136,7 +156,7 @@ if [ "$READY" -ne 1 ]; then
   rollback "the new release did not report a ready wallet within 90 seconds (see $BACKUP/failed-start.log)"
 fi
 echo "$HEALTH" > "$BACKUP/new-health.json"
-curl -fsS -m 10 http://127.0.0.1:3001/api/tables | grep -q '"id":"silo1000"' || rollback "the new release does not list the Scruple table"
+curl -fsS -m 10 http://127.0.0.1:3001/api/tables | grep -q "\"id\":\"$TABLE_ROUTE\"" || rollback "the new release does not list the Scruple table"
 [ "$(stat -c %U "/proc/$(pm2 pid satoshistacks)")" = "$APP_USER" ] || rollback "the new release is not running as $APP_USER"
 pm2 save >/dev/null
 say "new release is up: $HEALTH"
@@ -144,13 +164,16 @@ say "new release is up: $HEALTH"
 # ---- 5. Nginx: send the home page to the table, and serve the table's page -----
 python3 - "$NGINX_SITE" "$TABLE_ROUTE" <<'PY'
 import sys
+import re
 path, route = sys.argv[1:3]
 text = open(path).read()
-old_tables = "location ~ ^/(station100)$ {"
 old_root = "    location / {\n"
-if f"|{route})$" not in text:
-    assert text.count(old_tables) == 1, "table route block not found exactly once"
-    text = text.replace(old_tables, f"location ~ ^/(station100|{route})$ {{")
+# The app's table addresses: the play-money table and the Scruple table. A
+# Scruple table that was renamed is replaced here, not added.
+tables = re.findall(r"location ~ \^/\(([a-z0-9|]+)\)\$ \{", text)
+assert len(tables) == 1, "table route block not found exactly once"
+if tables[0] != f"station100|{route}":
+    text = text.replace(f"location ~ ^/({tables[0]})$ {{", f"location ~ ^/(station100|{route})$ {{")
 if "location = / {" not in text:
     assert text.count(old_root) == 1, "landing page block not found exactly once"
     text = text.replace(old_root, f"    # The home page goes straight to the Scruple table.\n    location = / {{\n        return 302 /{route};\n    }}\n\n" + old_root)
@@ -161,6 +184,9 @@ if "try_files /coming-soon.html" in text:
     block = re.search(r"    location / \{\n.*?\n    \}\n", text, re.S)
     assert block and "coming-soon.html" in block.group(0), "landing page block not found"
     text = text.replace(block.group(0), f"    # Anything else goes to the table as well. The old landing page file\n    # (/opt/coming-soon.html) is kept on disk but is no longer served.\n    location / {{\n        return 302 /{route};\n    }}\n")
+# Redirects that still point at an earlier Scruple table follow it to this one.
+# The old table's own address is then just another address outside the app.
+text = re.sub(r"return 302 /silo[a-z0-9]+;", f"return 302 /{route};", text)
 open(path, "w").write(text)
 PY
 if ! nginx -t >/dev/null 2>&1; then
@@ -171,9 +197,9 @@ systemctl reload nginx
 say "Nginx reloaded"
 
 # ---- 6. Record what is running --------------------------------------------------
-python3 - "$ROOT/current-release.json" "$SHA" "$REL" "$RUNTIME" "$BACKUP" "$PREV" "$HEALTH" <<'PY'
+python3 - "$ROOT/current-release.json" "$SHA" "$REL" "$RUNTIME" "$BACKUP" "$PREV" "$HEALTH" "$TABLE_ROUTE" <<'PY'
 import json, sys, datetime
-path, sha, rel, runtime, backup, prev, health = sys.argv[1:8]
+path, sha, rel, runtime, backup, prev, health, route = sys.argv[1:9]
 now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 json.dump({
   "sha": sha, "release": rel, "runtime": runtime, "backup": backup, "previous_release": prev,
@@ -184,7 +210,7 @@ json.dump({
   "health": json.loads(health),
   "tests": "all tests passed on the server before the live configuration was copied in",
   "landing_page_unchanged": True,
-  "home_page": "every address outside the app redirects to /silo1000",
+  "home_page": f"every address outside the app redirects to /{route}",
 }, open(path, "w"), indent=2)
 PY
 say "done. Rollback: pm2 delete satoshistacks && pm2 start $BACKUP/rollback.config.json && pm2 save; cp -p $BACKUP/nginx-satoshistacks.conf $NGINX_SITE && systemctl reload nginx"

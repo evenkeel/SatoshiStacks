@@ -3,7 +3,7 @@
   'use strict';
   // On a Scruple site the sign on the felt is the crossed-out one (the server
   // marks the page; see server.js).
-  const logo = document.body.classList?.contains('brand-scruple') ? '/img/scruple-wordmark.svg?v=1' : '/img/table-wordmark.svg?v=7';
+  const logo = document.body.classList?.contains('brand-scruple') ? '/img/scruple-wordmark.svg?v=2' : '/img/table-wordmark.svg?v=7';
   const assets = { felt: '/img/table-felt.svg?v=2', rail: '/img/table-rail.svg?v=2', logo };
   // Register approved local assets here. Every theme uses the same table bounds.
   const themes = {

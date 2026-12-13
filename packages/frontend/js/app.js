@@ -12,7 +12,7 @@ const NUM_SEATS = 6;
 const TABLE_CONFIGS = {
   station100: { id: 'station100', path: 'station100', name: 'Station 100', emoji: '', smallBlind: 50, bigBlind: 100, minBuyin: 5000, maxBuyin: 10000, mode: 'open', minPlayers: 2, realMoney: true, currency: 'sats' },
   // The Scruple table. Every amount is in grains (100,000,000 grains = 1 XSL).
-  silo1000: { id: 'silo1000', path: 'silo1000', name: 'Silo 1000', emoji: '', smallBlind: 500, bigBlind: 1000, minBuyin: 20000, maxBuyin: 100000, mode: 'open', minPlayers: 2, realMoney: true, currency: 'grains' },
+  silo1m: { id: 'silo1m', path: 'silo1m', name: 'Silo 1M', emoji: '', smallBlind: 5000, bigBlind: 10000, minBuyin: 200000, maxBuyin: 1000000, mode: 'open', minPlayers: 2, realMoney: true, currency: 'grains' },
 };
 
 function getTableIdFromPath() {

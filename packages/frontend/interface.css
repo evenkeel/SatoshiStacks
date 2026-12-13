@@ -204,7 +204,7 @@
 body.poker-app .wallet-invoice-input.wallet-grains-input[type="number"] { background-image: none; padding-left: 10px; }
 
 /* Scruple branding: the old name crossed out, the new one written in. */
-.brand-scruple .table-neon-sign { background-image: url('/img/scruple-wordmark.svg?v=1'); }
+.brand-scruple .table-neon-sign { background-image: url('/img/scruple-wordmark.svg?v=2'); }
 body.poker-app.brand-scruple:not(.is-mobile) .brand-wordmark { width: 128px; }
 body.poker-app.brand-scruple.is-mobile .brand-wordmark { width: 112px; }
 .brand-old { text-decoration: line-through; text-decoration-color: #ff2e7e; text-decoration-thickness: .14em; opacity: .75; }
