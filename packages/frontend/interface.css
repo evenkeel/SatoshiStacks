@@ -256,3 +256,22 @@ body.poker-app:not(.is-mobile) .wallet-wide > .wallet-col > :first-child { margi
 body.poker-app:not(.is-mobile) .wallet-wide-deposit { grid-template-columns: minmax(0, 1fr) 280px; }
 body.poker-app:not(.is-mobile) .wallet-wide-deposit > .wallet-col-qr { grid-column: 2; grid-row: 1 / span 2; }
 body.poker-app:not(.is-mobile) .wallet-wide-deposit > .wallet-col-notes { grid-column: 1; }
+
+/* ---- Ecash at the cashier (only drawn on a site that offers it) ---- */
+.poker-app .wallet-tabs { display: flex; gap: 6px; margin: 4px 0 14px; padding: 4px; border: 1px solid #60767c; border-radius: 10px; background: #14252e; }
+.poker-app .wallet-tab { flex: 1 1 0; min-height: 40px; padding: 8px 10px; border: 0; border-radius: 7px; background: transparent; color: inherit; font: inherit; font-weight: 700; cursor: pointer; opacity: .7; }
+.poker-app .wallet-tab.is-active { background: #f5eedf; color: #14252e; opacity: 1; }
+.poker-app .wallet-tab:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.poker-app .wallet-row { display: flex; gap: 10px; }
+.poker-app .wallet-row > .wallet-btn { flex: 1 1 0; margin-top: 0; }
+.poker-app .wallet-note-amount { font-weight: 700; }
+.poker-app .wallet-note-amount.is-error { color: #ffb4a8; }
+.poker-app .wallet-scanner video { display: block; width: 100%; max-height: 260px; border-radius: 10px; background: #000; object-fit: cover; }
+.poker-app .wallet-ecash-notes li { align-items: center; }
+.poker-app .wallet-ecash-notes small { opacity: .75; }
+body.poker-app .wallet-btn.wallet-btn-small { width: auto; min-height: 36px; margin: 0; padding: 6px 12px; font-size: 13px; }
+.poker-app .wallet-note-text { max-height: 7.5em; overflow: auto; text-align: left; }
+.poker-app .wallet-working::before { content: ""; display: inline-block; width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: wallet-spin .8s linear infinite; }
+@keyframes wallet-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .poker-app .wallet-working::before { animation: none; } }
+body.poker-app:not(.is-mobile) .wallet-modal:has(.wallet-ecash) { width: min(520px, calc(100vw - 32px)); }

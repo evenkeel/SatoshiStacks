@@ -101,6 +101,56 @@ function createMoneySchema(p) {
   `);
 }
 
+// Scruple ecash at the cashier (services/scruple-ecash-payments.js). Both tables
+// sit beside the grains ledger and only ever gain rows while SCRUPLE_ECASH_ENABLED
+// is on. A note is known here by `note_key`, a hash of its nullifiers; the note
+// itself is never stored for a deposit, and for a withdrawal only encrypted and
+// only until the player has collected it.
+function createEcashSchema() {
+  db.exec(`
+    -- One row per note a player hands in. Written BEFORE the mint is asked to
+    -- swap it. UNIQUE(note_key) means a note can be credited at most once.
+    CREATE TABLE IF NOT EXISTS xsl_ecash_deposits (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      request_id TEXT    NOT NULL UNIQUE,
+      note_key   TEXT    NOT NULL UNIQUE,
+      user_id    TEXT    NOT NULL,
+      amount     INTEGER NOT NULL CHECK(amount > 0),
+      received   INTEGER,
+      fee        INTEGER,
+      state      TEXT    NOT NULL CHECK(state IN ('PENDING','DONE','FAILED')),
+      last_error TEXT,
+      created_at INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+      updated_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_xsl_ecash_deposits_state ON xsl_ecash_deposits(state);
+    -- The note behind each ecash withdrawal. The ledger row (reserved ->
+    -- in_flight -> succeeded) carries the money; this carries the note.
+    --   RESERVED  account debited, note not made yet
+    --   UNCLAIMED note made and kept (encrypted) until the player imports it
+    --   COLLECTED the mint shows it spent; our copy is deleted
+    --   FAILED    refused before anything was sent; the account was re-credited
+    --   REVIEW    outcome unknown; never refunded automatically
+    CREATE TABLE IF NOT EXISTS xsl_ecash_withdrawals (
+      ledger_id    INTEGER PRIMARY KEY REFERENCES xsl_ledger_entries(id) ON DELETE CASCADE,
+      request_id   TEXT    NOT NULL UNIQUE,
+      user_id      TEXT    NOT NULL,
+      amount       INTEGER NOT NULL CHECK(amount > 0),
+      fee          INTEGER,
+      state        TEXT    NOT NULL CHECK(state IN ('RESERVED','UNCLAIMED','COLLECTED','FAILED','REVIEW')),
+      note_enc     TEXT,
+      tree_id      INTEGER,
+      nullifier    TEXT,
+      issued_at    INTEGER,
+      collected_at INTEGER,
+      last_error   TEXT,
+      created_at   INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_xsl_ecash_withdrawals_state ON xsl_ecash_withdrawals(state);
+    CREATE INDEX IF NOT EXISTS idx_xsl_ecash_withdrawals_user ON xsl_ecash_withdrawals(user_id);
+  `);
+}
+
 // Scruple-only records beside the grains ledger.
 function createScrupleSchema() {
   db.exec(`
@@ -376,6 +426,7 @@ function initDatabase() {
   createMoneySchema('');
   createMoneySchema('xsl_');
   createScrupleSchema();
+  createEcashSchema();
   console.log('[Database] Schema initialized successfully');
 }
 

@@ -412,7 +412,7 @@
 
         const stat = (value, label) => `<div class="stat-card"><span class="stat-value" style="font-size:24px">${value}</span><span class="stat-label">${label}</span></div>`;
         document.getElementById('moneyStats').innerHTML = [
-          stat(amount(s.walletGrains ?? 0), 'In the hot wallet'),
+          stat(amount(s.walletGrains ?? 0), m.ecash ? (m.ecash.onchain ? 'In the hot wallet and as ecash' : 'Held as ecash') : 'In the hot wallet'),
           stat(amount(s.owedGrains ?? (b ? b.owed : 0)), 'Owed to players'),
           stat(amount(s.surplusGrains ?? 0), 'Spare (yours)'),
           stat(amount(m.rake ? m.rake.totalGrains : 0), 'Rake earned, all time'),
@@ -440,11 +440,38 @@
             <dt>Difference</dt><dd class="${b.differenceSats === 0 ? 'up' : 'down'}">${amount(b.differenceSats)}${b.differenceSats === 0 ? ' ✓' : ''}</dd>
           </dl>`;
 
+        // Ecash, on a site that offers it.
+        const e = m.ecash;
+        document.getElementById('ecashCard').hidden = !e;
+        if (e) {
+          const count = (n, word) => `${Number(n) || 0} ${word}${Number(n) === 1 ? '' : 's'}`;
+          const bad = n => (Number(n) ? 'down' : '');
+          document.getElementById('ecashBox').innerHTML = `
+            <dl class="money-list">
+              <dt>Mint</dt><dd>${esc(e.mintUrl)} <span class="mono" title="${esc(e.federationId)}">(${shortId(e.federationId)})</span>, status <span class="${e.mintStatus === 'ACTIVE' ? 'up' : 'down'}">${esc(e.mintStatus || 'not read yet')}</span></dd>
+              <dt>House ecash balance</dt><dd>${e.houseGrains === null ? 'not read yet' : amount(e.houseGrains)}${e.readAt ? ` <small>(read ${esc(new Date(e.readAt).toLocaleTimeString())})</small>` : ''}</dd>
+              <dt>Uncollected notes</dt><dd>${amount(e.uncollected.grains)} in ${count(e.uncollected.count, 'note')}${e.uncollected.oldestIssuedAt ? `, oldest from ${esc(when(e.uncollected.oldestIssuedAt))}` : ''}</dd>
+              <dt>Counted as wallet</dt><dd>${e.walletGrains === null ? 'not read yet' : amount(e.walletGrains)} <small>(balance plus uncollected notes)</small></dd>
+              <dt>Deposited as ecash</dt><dd>${amount(e.deposits.grains)} in ${count(e.deposits.count, 'deposit')}</dd>
+              <dt>Withdrawn as ecash</dt><dd>${amount(e.withdrawals.grains)} in ${count(e.withdrawals.count, 'note')}</dd>
+              <dt>Swap fees paid</dt><dd>${amount(e.swapFeesPaidGrains)}</dd>
+              <dt>Deposits still pending</dt><dd class="${bad(e.pendingDeposits.count)}">${count(e.pendingDeposits.count, 'deposit')}${e.pendingDeposits.count ? `, ${amount(e.pendingDeposits.grains)}` : ''}</dd>
+              <dt>Withdrawals waiting for a note</dt><dd class="${bad(e.waitingWithdrawals.count)}">${count(e.waitingWithdrawals.count, 'withdrawal')}${e.waitingWithdrawals.count ? `, ${amount(e.waitingWithdrawals.grains)}` : ''}</dd>
+              <dt>Needs your review</dt><dd class="${bad(e.review.count + e.lostSends)}">${count(e.review.count, 'withdrawal')}${e.review.count ? `, ${amount(e.review.grains)}` : ''}${e.lostSends ? `; the helper reports ${count(e.lostSends, 'lost note')}` : ''}</dd>
+            </dl>
+            <details style="margin-top:14px"><summary>Latest ecash deposits</summary>${e.recentDeposits.length ? `<table><thead><tr><th>#</th><th>When</th><th>Player</th><th>Amount</th><th>Fee</th><th>State</th><th>Note</th></tr></thead><tbody>${e.recentDeposits.map(d => `<tr>
+              <td>${Number(d.id)}</td><td>${esc(when(d.created_at))}</td><td>${who(d.user_id)}</td><td>${amount(d.amount)}</td><td>${d.fee === null ? '' : amount(d.fee)}</td>
+              <td class="${d.state === 'DONE' ? '' : 'down'}">${esc(d.state)}${d.last_error ? `<br><small>${esc(d.last_error)}</small>` : ''}</td><td class="mono">${esc(d.note)}…</td></tr>`).join('')}</tbody></table>` : '<div class="empty-state">None yet</div>'}</details>
+            <details style="margin-top:8px"><summary>Latest ecash withdrawals</summary>${e.recentWithdrawals.length ? `<table><thead><tr><th>#</th><th>When</th><th>Player</th><th>Amount</th><th>Fee</th><th>State</th><th>Collected</th></tr></thead><tbody>${e.recentWithdrawals.map(w => `<tr>
+              <td>${Number(w.id)}</td><td>${esc(when(w.created_at))}</td><td>${who(w.user_id)}</td><td>${amount(w.amount)}</td><td>${w.fee === null ? '' : amount(w.fee)}</td>
+              <td class="${['UNCLAIMED', 'COLLECTED'].includes(w.state) ? '' : 'down'}">${esc(w.state)}${w.last_error ? `<br><small>${esc(w.last_error)}</small>` : ''}</td><td>${esc(when(w.collected_at))}</td></tr>`).join('')}</tbody></table>` : '<div class="empty-state">None yet</div>'}</details>`;
+        }
+
         const tx = t => t ? `<span class="mono" title="${esc(t)}">${shortId(t)}</span>` : '<span style="color:var(--text-dim)">not signed yet</span>';
         document.getElementById('withdrawalsTable').innerHTML = m.withdrawals.length ? m.withdrawals.map(w => `<tr>
           <td>${Number(w.id)}</td><td>${esc(when(w.created_at))}</td><td>${who(w.user_id)}</td><td>${amount(w.amount_sats)}</td>
           <td>${esc(w.status)}${w.last_error ? `<br><small class="down">${esc(w.last_error)}</small>` : ''}</td>
-          <td class="mono" title="${esc(w.address || '')}">${shortId(w.address)}</td><td>${tx(w.txid)}</td></tr>`).join('')
+          <td class="mono" title="${esc(w.address || '')}">${w.ecash ? 'ecash note' : shortId(w.address)}</td><td>${w.ecash ? '' : tx(w.txid)}</td></tr>`).join('')
           : '<tr><td colspan="7" class="empty-state">No withdrawals yet</td></tr>';
         document.getElementById('depositsTable').innerHTML = m.deposits.length ? m.deposits.map(d => `<tr>
           <td>${Number(d.id)}</td><td>${esc(when(d.created_at))}</td><td>${who(d.user_id)}</td><td>${amount(d.amount_sats)}</td>

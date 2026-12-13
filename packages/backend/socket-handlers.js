@@ -29,7 +29,7 @@ function generateObserverName() {
  * @param {Function} broadcastGameState - broadcasts state to all at a table
  * @param {Map} waitlists - tableId -> [{ socketId, userId, observerName, offeredAt }]
  */
-function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGameState, waitlists, getPayments = () => null, getAccountPayments = getPayments) {
+function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGameState, waitlists, getPayments = () => null, getAccountPayments = getPayments, getEcash = () => null) {
 
   // ==================== WAITLIST HELPER ====================
 
@@ -256,7 +256,8 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
     // tokens. A public observer must not be able to crash the process with null.
     const objectEvents = new Set(['observe-table', 'observer-authenticate', 'join-waitlist',
       'leave-waitlist', 'waitlist-accept', 'chat-message', 'join-table', 'action',
-      'sit-back-in', 'sit-out', 'rebuy', 'buyin-request', 'cashout-request', 'wallet-state-request', 'account-deposit-request', 'table-cashout-request']);
+      'sit-back-in', 'sit-out', 'rebuy', 'buyin-request', 'cashout-request', 'wallet-state-request', 'account-deposit-request', 'table-cashout-request',
+      'ecash-deposit-request', 'ecash-cashout-request', 'ecash-note-check']);
     socket.use(([event, payload], next) => {
       if (objectEvents.has(event) && (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
           (payload.sessionToken !== undefined && (typeof payload.sessionToken !== 'string' || payload.sessionToken.length > 256)))) {
@@ -813,6 +814,7 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
         const payments = getPayments();
         if (!payments) throw new Error('Account wallet is temporarily unavailable');
         if (payments.rail === 'scruple') {
+          if (config.SCRUPLE_ONCHAIN_ENABLED === false) throw new Error('On-chain deposits are switched off on this site. Deposit with ecash instead.');
           // Scruple deposits need no invoice: each player has one permanent address.
           const details = await payments.getDepositAddress({ userId });
           socket.emit('deposit-address', { ...details, userId, tableId });
@@ -857,6 +859,7 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
         db.logAction(userId, clientAddress(socket), 'cashout-request');
         const payments = getPayments();
         if (!payments) throw new Error('Account wallet is temporarily unavailable');
+        if (payments.rail === 'scruple' && config.SCRUPLE_ONCHAIN_ENABLED === false) throw new Error('On-chain withdrawals are switched off on this site. Withdraw as ecash instead.');
         const result = payments.rail === 'scruple'
           ? await payments.requestWithdrawal({ userId, address, amount, requestId,
             onReserved: summary => socket.emit('cashout-pending', summary) })
@@ -866,12 +869,62 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
       } catch (error) { socket.emit('error', { message: error.message }); }
     });
 
+    // ==================== REAL-MONEY: ECASH (SCRUPLE_ECASH_ENABLED) ====================
+    // A second way in and out of the same account. Each request carries a
+    // `requestId` the page made up, so a repeat after a lost reply is answered
+    // from the record and never credits or pays twice. Answers go back on their
+    // own events (with the requestId) so the page can tell them from anything else.
+
+    // Shared checks: a real-money table, a signed-in player who is not banned,
+    // a bounded request rate (each swap costs the house a mint fee), an open cashier.
+    function ecashRequest(event, { tableId, sessionToken }, limit = config.WITHDRAWAL_RATE_LIMIT) {
+      if (!config.isRealMoney(tableId)) throw new Error('Real-money accounts are unavailable in demo mode');
+      const ecash = getEcash();
+      if (!ecash) throw new Error('Ecash is not available on this site');
+      const player = sessionToken && db.getPlayerBySession(sessionToken);
+      if (!player) { socket.emit('auth-error', { message: 'Sign in first' }); return null; }
+      const userId = player.pubkey_hex;
+      if (db.isBanned(userId) || db.isIpBanned(clientAddress(socket))) throw new Error('Not allowed');
+      if (db.isRateLimited(userId, null, limit.windowSec, limit.maxActions, event)) throw new Error('Too many requests. Please wait a minute.');
+      db.logAction(userId, clientAddress(socket), event);
+      if (!getPayments()) throw new Error('Account wallet is temporarily unavailable');
+      return { ecash, userId };
+    }
+
+    // What is this note worth? Asked as a note is pasted, before Deposit is pressed.
+    socket.on('ecash-note-check', async ({ tableId, sessionToken, token, checkId }) => {
+      const id = typeof checkId === 'string' ? checkId.slice(0, 64) : null;
+      try {
+        const ready = ecashRequest('ecash-note-check', { tableId, sessionToken }, config.JOIN_RATE_LIMIT);
+        if (!ready) return;
+        socket.emit('ecash-note-checked', { checkId: id, ok: true, ...(await ready.ecash.previewDeposit({ token })) });
+      } catch (error) { socket.emit('ecash-note-checked', { checkId: id, ok: false, message: error.message }); }
+    });
+
+    socket.on('ecash-deposit-request', async ({ tableId, sessionToken, token, requestId }) => {
+      try {
+        const ready = ecashRequest('ecash-deposit-request', { tableId, sessionToken });
+        if (!ready) return;
+        const result = await ready.ecash.requestDeposit({ userId: ready.userId, token, requestId });
+        socket.emit('ecash-deposit-result', result);
+      } catch (error) { socket.emit('ecash-deposit-error', { requestId: typeof requestId === 'string' ? requestId.slice(0, 64) : null, message: error.message }); }
+    });
+
+    socket.on('ecash-cashout-request', async ({ tableId, sessionToken, amount, requestId }) => {
+      try {
+        const ready = ecashRequest('ecash-cashout-request', { tableId, sessionToken });
+        if (!ready) return;
+        const result = await ready.ecash.requestWithdrawal({ userId: ready.userId, amount, requestId });
+        socket.emit('ecash-cashout-result', result);
+      } catch (error) { socket.emit('ecash-cashout-error', { requestId: typeof requestId === 'string' ? requestId.slice(0, 64) : null, message: error.message }); }
+    });
+
     socket.on('wallet-state-request', ({ tableId, sessionToken } = {}) => {
       const player = sessionToken && db.getPlayerBySession(sessionToken);
       if (!player || !config.TABLE_CONFIGS[tableId]) return;
       try {
         socket.emit('wallet-state', accountState({ db, config, games,
-          payments: getPayments(), accountPayments: getAccountPayments(), userId: player.pubkey_hex, tableId,
+          payments: getPayments(), accountPayments: getAccountPayments(), ecashPayments: getEcash(), userId: player.pubkey_hex, tableId,
           watchOnly: socket.data.watchOnly }));
       } catch (error) { socket.emit('error', { message: error.message }); }
     });
@@ -980,7 +1033,14 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
     if (socketId) io.to(socketId).emit('cashout-update', status);
   }
 
-  return { accountDepositConfirmed, refundToPlayer, withdrawalUpdated, wireGame };
+  // An ecash withdrawal moved on (note ready, collected). Never carries the note
+  // itself: the page asks for its wallet state, which only its owner receives.
+  function ecashUpdated(userId, status) {
+    const socketId = findSocketId(userId);
+    if (socketId) io.to(socketId).emit('ecash-update', { ...status, note: null });
+  }
+
+  return { accountDepositConfirmed, refundToPlayer, withdrawalUpdated, ecashUpdated, wireGame };
 }
 
 module.exports = { setup };
