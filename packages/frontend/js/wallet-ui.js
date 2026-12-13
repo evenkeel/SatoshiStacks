@@ -16,13 +16,23 @@
   // screen where money moves in or out.
   function identityHTML(account, userId) {
     const npub = typeof account?.npub === 'string' && /^npub1[0-9a-z]{20,}$/.test(account.npub) ? account.npub : '';
-    if (!npub && !userId) return '';
-    const short = npub ? `${npub.slice(0, 13)}…${npub.slice(-8)}` : `${String(userId).slice(0, 8)}…${String(userId).slice(-8)}`;
+    const key = account?.pubkey || userId || '';
+    if (!npub && !key) return '';
+    const short = npub ? `${npub.slice(0, 13)}…${npub.slice(-8)}` : `${String(key).slice(0, 8)}…${String(key).slice(-8)}`;
+    // The player's own Nostr picture; the house avatar for their key stands in
+    // when there is none (and when the picture fails to load: see app.js).
+    const picture = typeof account?.picture === 'string' && /^https:\/\//i.test(account.picture) ? account.picture : '';
+    const house = typeof window === 'object' && window.StacksAvatars ? window.StacksAvatars.render(key) : '';
+    const avatar = `<span class="wallet-identity-avatar" data-avatar-seed="${esc(key)}">${picture
+      ? `<img class="avatar-photo" src="${esc(picture)}" alt="" referrerpolicy="no-referrer">` : house}</span>`;
     return `<div class="wallet-identity" role="group" aria-label="The account you are signed in as">
-      <span class="wallet-identity-label">Signed in as</span>
-      ${account?.name ? `<strong class="wallet-identity-name">${esc(account.name)}</strong>` : ''}
-      ${account?.nip05 ? `<span class="wallet-identity-nip05">${esc(account.nip05)}</span>` : ''}
-      <span class="wallet-identity-npub" title="${esc(npub || userId)}">${esc(short)}</span>
+      ${avatar}
+      <div class="wallet-identity-text">
+        <span class="wallet-identity-label">Signed in as</span>
+        ${account?.name ? `<strong class="wallet-identity-name">${esc(account.name)}</strong>` : ''}
+        ${account?.nip05 ? `<span class="wallet-identity-nip05">${esc(account.nip05)}</span>` : ''}
+        <span class="wallet-identity-npub" title="${esc(npub || key)}">${esc(short)}</span>
+      </div>
     </div>`;
   }
   // What a Scruple deposit screen shows: the player's own address and anything on its way.

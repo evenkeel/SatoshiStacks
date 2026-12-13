@@ -163,7 +163,13 @@ if (REALMONEY_ENABLED) {
   }
 }
 
+// What the running code is: the release's commit when deployed, else this
+// start-up. Pages compare it with what they loaded and offer to reload.
+let RELEASE_VERSION = `dev-${Date.now()}`;
+try { RELEASE_VERSION = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'RELEASE_SHA'), 'utf8').trim().slice(0, 12) || RELEASE_VERSION; } catch (_) { /* not a deployed release */ }
+
 module.exports = {
+  RELEASE_VERSION,
   REALMONEY_ENABLED,
   WITHDRAWALS_ENABLED,
   DEPOSITS_ENABLED: process.env.DEPOSITS_ENABLED !== 'false',

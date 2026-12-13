@@ -17,7 +17,8 @@ function accountIdentity(db, userId) {
   let npub = player?.npub || null;
   if (!npub && /^[0-9a-f]{64}$/.test(String(userId))) { try { npub = npubEncode(userId); } catch (_) { npub = null; } }
   const claim = typeof db.getNip05Claim === 'function' ? db.getNip05Claim(userId) : null;
-  return { npub, name: player?.nostr_name || null, nip05: claim ? `${claim}@satoshistacks.com` : null };
+  const picture = typeof player?.nostr_picture === 'string' && /^https:\/\//i.test(player.nostr_picture) ? player.nostr_picture : null;
+  return { npub, name: player?.nostr_name || null, nip05: claim ? `${claim}@satoshistacks.com` : null, picture, pubkey: userId };
 }
 
 function accountState({ db, config, games, payments, accountPayments = payments, userId, tableId, watchOnly = false }) {

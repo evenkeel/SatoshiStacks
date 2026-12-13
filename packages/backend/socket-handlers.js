@@ -243,6 +243,9 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
   io.on('connection', (socket) => {
     console.log(`Client connected: ${socket.id}`);
     socket.data ||= {};
+    // A page that was loaded before a release keeps its old code. Telling every
+    // connection what is running lets a stale page say so and reload.
+    socket.emit('server-version', { version: config.RELEASE_VERSION });
     // Explicit spectator connections remain read-only; viewport and device
     // headers never decide whether an authenticated player can take a seat.
     socket.data.watchOnly = socket.handshake.auth?.watchOnly === true;

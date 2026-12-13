@@ -170,3 +170,65 @@ test('the account and deposit screens say plainly which account is signed in', (
   assert.doesNotMatch(depositHTML({ ...scruple, account: { ...account, name: '<img src=x onerror=alert(1)>' } }, 0), /<img/);
   assert.doesNotMatch(depositHTML({ ...scruple, account: { npub: '"><script>x</script>', name: 'A' } }, 0), /<script>/);
 });
+
+test('the signed-in box carries the player\'s picture, and only a safe one', () => {
+  const { identityHTML } = require('./wallet-ui');
+  const account = { npub: 'npub1' + 'q'.repeat(58), name: 'Allen', pubkey: 'ab'.repeat(32), picture: 'https://example.com/me.png' };
+  const html = identityHTML(account);
+  assert.match(html, /<span class="wallet-identity-avatar" data-avatar-seed="(ab){32}"><img class="avatar-photo" src="https:\/\/example\.com\/me\.png" alt="" referrerpolicy="no-referrer"><\/span>/);
+  assert.ok(html.indexOf('wallet-identity-avatar') < html.indexOf('Signed in as'), 'the picture comes first');
+  for (const picture of ['http://example.com/a.png', 'javascript:alert(1)', 'data:text/html,x', '"><script>x</script>', null]) {
+    const out = identityHTML({ ...account, picture });
+    assert.doesNotMatch(out, /<img|<script/, String(picture));
+    assert.match(out, /data-avatar-seed="(ab){32}"/, 'the house avatar for the key stands in');
+  }
+  assert.equal(identityHTML(null, null), '', 'nothing to show when nobody is signed in');
+});
+
+test('pages are stamped with their version, never served stale, and told when the site moves on', () => {
+  const server = fs.readFileSync(require.resolve('../../backend/server.js'), 'utf8');
+  assert.match(server, /<meta name="app-version" content="\$\{config\.RELEASE_VERSION\}">/);
+  assert.match(server, /res\.set\('Cache-Control', 'no-cache'\)/);
+  const sockets = fs.readFileSync(require.resolve('../../backend/socket-handlers.js'), 'utf8');
+  assert.match(sockets, /socket\.emit\('server-version', \{ version: config\.RELEASE_VERSION \}\)/);
+  const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+  const code = app.slice(app.indexOf('function handleServerVersion('), app.indexOf('function showUpdateNotice('));
+  const seen = [];
+  const context = vm.createContext({ knownServerVersion: 'aaa', showUpdateNotice: v => seen.push(v) });
+  vm.runInContext(code, context);
+  context.handleServerVersion('aaa'); context.handleServerVersion(undefined); context.handleServerVersion('');
+  assert.deepEqual(seen, [], 'the same version, or no version, is not news');
+  context.handleServerVersion('bbb'); context.handleServerVersion('bbb');
+  assert.deepEqual(seen, ['bbb'], 'a new version is announced once');
+});
+
+test('a page reconnects by itself after the server closes the connection, and stops once it is back', () => {
+  const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+  assert.match(app, /if \(reason === 'io server disconnect'\) reconnectAfterServerClose\(socket\);/);
+  const code = app.slice(app.indexOf('function reconnectAfterServerClose('), app.indexOf('// ---- A newer version of the site than this page'));
+  const timers = [];
+  const target = { connected: false, attempts: 0, connect() { this.attempts++; if (this.attempts === 3) this.connected = true; } };
+  const context = vm.createContext({ socket: target, setTimeout: (fn, ms) => timers.push([fn, ms]) });
+  vm.runInContext(code, context);
+  context.reconnectAfterServerClose(target);
+  const delays = [];
+  for (let i = 0; i < 10 && timers.length; i++) { const [fn, ms] = timers.shift(); delays.push(ms); fn(); }
+  assert.equal(target.attempts, 3, 'keeps trying until connected, then stops');
+  assert.deepEqual(delays, [1000, 2000, 4000, 8000], 'backs off; the last check finds it connected and schedules nothing more');
+  // A socket that has since been replaced is left alone.
+  const stale = { connected: false, attempts: 0, connect() { this.attempts++; } };
+  context.reconnectAfterServerClose(stale);
+  timers.shift()[0]();
+  assert.equal(stale.attempts, 0);
+  assert.equal(timers.length, 0);
+});
+
+test('a phone shows the signed-in picture in a corner of the table, and it opens the account', () => {
+  const page = fs.readFileSync(require.resolve('../index.html'), 'utf8');
+  assert.match(page, /<button type="button" id="mobileAccountAvatar" class="mobile-account-avatar" data-action="recover-funds" hidden><\/button>/);
+  const css = fs.readFileSync(require.resolve('../interface.css'), 'utf8');
+  assert.match(css, /\.mobile-account-avatar \{ display: none; \}/, 'not shown on a desktop, where the header carries it');
+  assert.match(css, /body\.poker-app\.is-mobile \.mobile-account-avatar:not\(\[hidden\]\) \{\s*display: block; position: fixed;/);
+  const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+  assert.match(app, /corner\.hidden = !myUserId;/, 'only for a signed-in player');
+});
