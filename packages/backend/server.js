@@ -25,6 +25,7 @@ const { createLightning } = require('./services/lightning');
 const { createPayments } = require('./services/payments');
 const { createScrupleNode } = require('./services/scruple-node');
 const { settleRetiredSnapshot } = require('./services/retired-tables');
+const siteStatus = require('./services/site-status');
 const { createScrupleTeller } = require('./services/scruple-teller');
 const { createScruplePayments } = require('./services/scruple-payments');
 const { createAlerts, createReadinessWatch, channelsFromConfig } = require('./services/alerts');
@@ -134,6 +135,25 @@ console.log('[Server] Helmet security headers enabled');
 
 // Static files & JSON parsing
 const frontendDir = path.join(__dirname, '../../packages/frontend');
+// While the owner has the site closed, every page address shows the
+// "under construction" screen instead of a table. The admin page, the health
+// check, Nostr name lookups and the files the screen needs stay reachable.
+const constructionPage = fs.readFileSync(path.join(frontendDir, 'under-construction.html'), 'utf8');
+const pageAddresses = new Set(['/', '/index.html',
+  ...Object.values(config.TABLE_CONFIGS).map(t => t.route), ...Object.values(config.RETIRED_TABLES).map(t => t.route)]);
+app.get([...pageAddresses], (req, res, next) => {
+  if (!siteStatus.isClosed()) return next();
+  res.set('Cache-Control', 'no-store');
+  res.type('html').send(constructionPage);
+});
+// Pages that are open when the site closes are told at once: an idle one
+// reloads itself onto the construction screen (see handleServerVersion in app.js).
+siteStatus.onChange(() => io.emit('server-version', { version: siteStatus.pageVersion(config.RELEASE_VERSION) }));
+// The construction screen asks this now and then, and leaves when the site is open again.
+app.get('/api/site-status', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ open: !siteStatus.isClosed() });
+});
 // On the Scruple site the front door is the Scruple table.
 if (config.SCRUPLE_ENABLED) {
   app.get('/', (req, res) => res.redirect(302, config.TABLE_CONFIGS[config.DEFAULT_TABLE].route));

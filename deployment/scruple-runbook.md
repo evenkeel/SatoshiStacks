@@ -110,6 +110,20 @@ the loss out of the float), delete its row from `xsl_instant_credits`, and
 resume payments from the admin page. `SCRUPLE_INSTANT_DEPOSITS=false` makes
 every deposit wait for `SCRUPLE_DEPOSIT_CONFIRMATIONS`.
 
+## Closing the site ("under construction")
+
+The admin page has a switch at the top: **Close for construction** and
+**Reopen the site** (`POST /api/admin/site {"closed": true|false}`). It is
+stored in the database (`site_state`), so it survives restarts and releases.
+
+While closed, every page address (`/`, each table, old table addresses)
+shows `packages/frontend/under-construction.html` instead of a table, and the
+server refuses every seat, buy-in and action. Pages that were open reload onto
+the construction screen; the screen itself checks `/api/site-status` and goes
+back to the table when the site reopens. The admin page, `/health`, Nostr name
+lookups and the cashier's own work (crediting deposits, finishing payments
+already sent) carry on. Closing is refused while anyone is seated.
+
 ## Rake
 
 The real-Scruple table takes `SCRUPLE_RAKE_BPS` (250 = 2.5%) of each pot that

@@ -10,6 +10,7 @@ const nostr = require('./services/nostr');
 const { authenticatedSocketId, clientAddress, networkKey } = require('./socket-session');
 const SAME_NETWORK_MESSAGE = 'Someone on your network is already seated at this table. Only one seat per network is allowed.';
 const { accountState } = require('./services/account-state');
+const siteStatus = require('./services/site-status');
 
 function generateObserverName() {
   const adj = config.OBSERVER_ADJECTIVES[Math.floor(Math.random() * config.OBSERVER_ADJECTIVES.length)];
@@ -245,7 +246,7 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
     socket.data ||= {};
     // A page that was loaded before a release keeps its old code. Telling every
     // connection what is running lets a stale page say so and reload.
-    socket.emit('server-version', { version: config.RELEASE_VERSION });
+    socket.emit('server-version', { version: siteStatus.pageVersion(config.RELEASE_VERSION) });
     // Explicit spectator connections remain read-only; viewport and device
     // headers never decide whether an authenticated player can take a seat.
     socket.data.watchOnly = socket.handshake.auth?.watchOnly === true;
@@ -260,6 +261,11 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
       if (objectEvents.has(event) && (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
           (payload.sessionToken !== undefined && (typeof payload.sessionToken !== 'string' || payload.sessionToken.length > 256)))) {
         socket.emit('error', { message: 'Invalid request payload' });
+        return;
+      }
+      // Closed for construction: nobody sits down, buys in or acts.
+      if (siteStatus.isClosed() && playEvents.has(event)) {
+        socket.emit('error', { message: siteStatus.CLOSED_MESSAGE });
         return;
       }
       if (socket.data.watchOnly && playEvents.has(event)) {
