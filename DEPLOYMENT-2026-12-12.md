@@ -194,6 +194,31 @@ mempool at 23:59 UTC and confirmed in block 2,463. After the release the admin
 view shows wallet 1,000,000, owed 500,000, spare 500,000, books difference 0,
 payments open.
 
+The owner's first real withdrawal followed at 00:15 UTC: 88,888 grains from his
+account, 87,888 paid to his address after the 1,000-grain fee, transaction
+`4b85eceb…010cce` (network fee 340), confirmed in block 2,468 and marked
+succeeded at 00:17:18 after two confirmations. Afterwards: wallet 911,772,
+owed 411,112, spare 500,660 (the float plus the fee less the network fee),
+books difference 0.
+
+An eleventh release followed at 00:23:38 UTC: commit `dcbbf51` (branch
+`wide-account-dialog`) in `/opt/satoshistacks-releases/dcbbf51`, backup
+`/var/backups/satoshistacks/release-20261213T002338Z`, 478 tests passed on the
+server first. It is the running release; its rollback returns to `1a5eadc`.
+
+- On a desktop the account screen is three columns (account, withdraw,
+  activity) and the deposit screen two, in a wide dialog that does not scroll;
+  money dialogs are centred on the table and kept inside the window. Phones
+  keep the single column.
+- A money button pressed while the connection is down now says the connection
+  was lost and retries it, instead of "Sign in and reconnect" or nothing.
+
+Checked in a browser on a local Scruple-mode server at 1440×860 and 1000×717
+(no scrolling, dialog centre equal to the table centre where it fits) and at
+phone size. On the live site the served files match the commit, the wallet
+figures are unchanged by the switch, and the one page that was open
+reconnected by itself.
+
 ## What changed for players
 
 - The home page goes to **Silo 1000**, a 500/1,000-grain table with a 20,000 to
@@ -249,8 +274,7 @@ books at zero and the wallet check passing at the current block.
 Before deployment the whole flow was rehearsed on a private devnet with test
 coins (see `deployment/scruple-runbook.md`).
 
-Not verified: a real withdrawal on mainnet (the first real deposit is recorded
-above); restart after a
+Not verified: restart after a
 server reboot; operator alerts, because no alert channel is configured
 (`ALERT_NTFY_URL` or `ALERT_NOSTR_NPUB`), so wallet alerts reach only the log.
 
@@ -270,7 +294,6 @@ then `cp -p /var/backups/satoshistacks/release-20261212T201538Z/nginx-satoshista
 
 ## Still open
 
-- No withdrawal has been made with real coins yet (one real deposit has).
 - No alert channel is configured.
 - The nightly backup copies the database but not the wallet file. The 24 words
   recover the coins; the file also holds which payments were already signed.
