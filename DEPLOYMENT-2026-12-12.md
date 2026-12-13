@@ -252,6 +252,17 @@ three withdrawals, books at zero. After the switch, on the live site:
 commit; wallet 911,772, owed 411,112, spare 500,660, books difference 0,
 payments open. No hand has been played for real grains at the new stakes yet.
 
+A thirteenth release followed at 01:04:05 UTC: commit `e37d6cd` (branch
+`rake-2-5-percent`) in `/opt/satoshistacks-releases/e37d6cd`, backup
+`/var/backups/satoshistacks/release-20261213T010405Z`, 482 tests passed on the
+server first. It is the running release; its rollback returns to `554bb96`.
+The rake is now 2.5% of a pot that sees a flop, at most 20,000 grains (two big
+blinds at Silo 1M); it was 1%, at most 3,000. No hand had been raked on the
+live site before the change. Rehearsed on the private devnet (three hands,
+500 grains each on 20,000-grain pots, books at zero); on the live site the
+table reports `rakeBps` 250 and `rakeCap` 20000 to players, the admin view
+shows the same, and the wallet figures are unchanged by the switch.
+
 ## What changed for players
 
 - The home page goes to **Silo 1000**, a 500/1,000-grain table with a 20,000 to
