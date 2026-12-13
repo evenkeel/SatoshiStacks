@@ -64,10 +64,14 @@ test('the account view names the signed-in account by its Nostr name and npub', 
   const { generateSecretKey, getPublicKey } = require('nostr-tools/pure');
   const { npubEncode } = require('nostr-tools/nip19');
   const pubkey = getPublicKey(generateSecretKey());
-  db.upsertNostrPlayer(pubkey, npubEncode(pubkey), 'Allen', null);
+  db.upsertNostrPlayer(pubkey, npubEncode(pubkey), 'Allen', 'https://example.com/me.png');
   const state = accountState({db,config,games,userId:pubkey,tableId,payments});
-  assert.deepEqual(state.account, { npub: npubEncode(pubkey), name: 'Allen', nip05: null });
+  assert.deepEqual(state.account, { npub: npubEncode(pubkey), name: 'Allen', nip05: null, picture: 'https://example.com/me.png', pubkey });
+  // Only an https picture is passed on.
+  const plain = getPublicKey(generateSecretKey());
+  db.upsertNostrPlayer(plain, npubEncode(plain), 'Bo', 'http://example.com/insecure.png');
+  assert.equal(accountState({db,config,games,userId:plain,tableId,payments}).account.picture, null);
   // A session the players table does not know yet still gets its npub, worked out from the key.
   const other = getPublicKey(generateSecretKey());
-  assert.deepEqual(accountState({db,config,games,userId:other,tableId,payments}).account, { npub: npubEncode(other), name: null, nip05: null });
+  assert.deepEqual(accountState({db,config,games,userId:other,tableId,payments}).account, { npub: npubEncode(other), name: null, nip05: null, picture: null, pubkey: other });
 });

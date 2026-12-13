@@ -161,6 +161,39 @@ in a browser on a local Scruple-mode server (both screens), and on the live
 site that the served files match the commit and the wallet still reports the
 float correctly.
 
+A tenth release followed at 00:05:47 UTC on 13 December: commit `1a5eadc`
+(branch `account-avatar-and-version`) in
+`/opt/satoshistacks-releases/1a5eadc`, backup
+`/var/backups/satoshistacks/release-20261213T000547Z`, 476 tests passed on the
+server first. It is the running release; its rollback returns to `66af6e1`.
+
+- The signed-in player's picture (their Nostr picture, else the house avatar
+  for their key) is on every screen: in the header's account button with their
+  name and balance, in a corner of the table on phones, and at the top of
+  every money dialog with name, site identifier and npub.
+- Pages now learn about releases. The server stamps each page with its release
+  (`<meta name="app-version">`, from `RELEASE_SHA`), sends the same value on
+  every socket connection, and serves the page with `Cache-Control: no-cache`.
+  A page from an older release reloads itself when its player is idle and
+  unseated, and otherwise shows "The site has been updated" with a Reload
+  button. A page also reconnects by itself after the server closes its
+  connection, which Socket.IO does not do on its own; before this release a
+  page left open across a restart stayed disconnected until it was reloaded.
+  Pages loaded before this release still need one manual reload.
+
+Checked in a browser on a local Scruple-mode server: header button, account
+and deposit dialogs, phone upright and on its side; an idle page reloaded
+itself after a restart and stayed signed in; a page with a dialog open kept
+its place and showed the notice. On the live site: the page carries
+`app-version` `1a5eadc3c568` and `Cache-Control: no-cache`, a socket
+connection is told the same version, and the served files match the commit.
+
+The owner's first real deposit arrived just before this release: 500,000
+grains in transaction `98570d0d…a0a9fd`, credited to his account from the
+mempool at 23:59 UTC and confirmed in block 2,463. After the release the admin
+view shows wallet 1,000,000, owed 500,000, spare 500,000, books difference 0,
+payments open.
+
 ## What changed for players
 
 - The home page goes to **Silo 1000**, a 500/1,000-grain table with a 20,000 to
@@ -216,13 +249,14 @@ books at zero and the wallet check passing at the current block.
 Before deployment the whole flow was rehearsed on a private devnet with test
 coins (see `deployment/scruple-runbook.md`).
 
-Not verified: a real deposit or withdrawal on mainnet (the hot wallet was empty
-at the time of writing, and the owner sends the first one); restart after a
+Not verified: a real withdrawal on mainnet (the first real deposit is recorded
+above); restart after a
 server reboot; operator alerts, because no alert channel is configured
 (`ALERT_NTFY_URL` or `ALERT_NOSTR_NPUB`), so wallet alerts reach only the log.
 
-Each switch dropped the connections of anyone watching the table; they
-reconnect on their own.
+Each switch dropped the connections of anyone watching the table. Until the
+tenth release an open page did not reconnect by itself after that and had to
+be reloaded; from the tenth release on it does.
 
 ## Rollback
 
@@ -236,7 +270,7 @@ then `cp -p /var/backups/satoshistacks/release-20261212T201538Z/nginx-satoshista
 
 ## Still open
 
-- No player deposit or withdrawal has been made with real coins yet.
+- No withdrawal has been made with real coins yet (one real deposit has).
 - No alert channel is configured.
 - The nightly backup copies the database but not the wallet file. The 24 words
   recover the coins; the file also holds which payments were already signed.

@@ -146,7 +146,11 @@ const TABLE_ROUTES = Object.values(config.TABLE_CONFIGS).map(t => t.route);
 // slashed logo and a body class the stylesheet and script key off. The file on
 // disk, and the page in Lightning or play-money mode, stay as they were. The
 // browser tab is left alone: its icon and title stay the original Satoshi Stacks.
-const scruplePage = config.SCRUPLE_ENABLED ? fs.readFileSync(path.join(frontendDir, 'index.html'), 'utf8')
+// Every table page carries the version of the code that served it, and is
+// never reused from a browser's cache without asking the server first.
+const stampedPage = fs.readFileSync(path.join(frontendDir, 'index.html'), 'utf8')
+  .replace('</head>', `<meta name="app-version" content="${config.RELEASE_VERSION}">\n</head>`);
+const scruplePage = config.SCRUPLE_ENABLED ? stampedPage
   .replace('<body class="poker-app">', '<body class="poker-app brand-scruple">')
   .replaceAll('/img/table-wordmark.svg?v=7', '/img/scruple-wordmark.svg?v=1')
   .replaceAll('alt="Satoshi Stacks"', 'alt="Scruple Stacks, formerly Satoshi Stacks"')
@@ -154,8 +158,8 @@ const scruplePage = config.SCRUPLE_ENABLED ? fs.readFileSync(path.join(frontendD
   .replace('aria-label="Satoshi Stacks table artwork"', 'aria-label="Scruple Stacks table artwork"') : null;
 TABLE_ROUTES.forEach(route => {
   app.get(route, (req, res) => {
-    if (scruplePage) return res.type('html').send(scruplePage);
-    res.sendFile(path.join(frontendDir, 'index.html'));
+    res.set('Cache-Control', 'no-cache');
+    res.type('html').send(scruplePage || stampedPage);
   });
 });
 

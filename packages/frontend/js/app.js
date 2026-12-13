@@ -916,11 +916,60 @@ let walletRequestPending = false;
 // Remove obsolete placeholder credentials; the application no longer stores NWC secrets.
 localStorage.removeItem('ss_nwcUri');
 
+// The signed-in account as the server last described it, filled in with what
+// this page learned at sign-in. Shown in the header and on every money screen.
+let serverAccountIdentity = null;
+function myAccountIdentity() {
+  const server = serverAccountIdentity && serverAccountIdentity.pubkey === myPubkeyHex ? serverAccountIdentity : null;
+  const picture = server?.picture || (myNostrPicture && /^https:\/\//i.test(myNostrPicture) ? myNostrPicture : null);
+  return { pubkey: myPubkeyHex || null, npub: server?.npub || myNpub || null, name: server?.name || myNostrName || null, nip05: server?.nip05 || null, picture };
+}
+// A profile picture that fails to load gives way to the house avatar for that
+// key. (Inline error handlers are blocked by the CSP, so it is wired here.)
+function wireIdentityAvatars(root) {
+  root.querySelectorAll('.wallet-identity-avatar').forEach(holder => {
+    const photo = holder.querySelector('img.avatar-photo');
+    const seed = holder.getAttribute('data-avatar-seed');
+    if (!photo && !holder.firstElementChild && seed) holder.innerHTML = window.StacksAvatars.render(seed);
+    if (photo) photo.addEventListener('error', () => { holder.innerHTML = seed ? window.StacksAvatars.render(seed) : ''; }, { once: true });
+  });
+}
+
 function updateWalletButtons() {
   const account = $('accountSignIn');
   if (account) { account.textContent = myUserId ? myUsername : 'Sign in with Nostr'; account.disabled = !!myUserId; }
   const cashout = $('recoverFundsBtn');
-  if (cashout) { cashout.hidden = !myUserId; cashout.textContent = `Account · ${fmtAccount(availableCashoutSats || 0)}`; }
+  if (cashout) {
+    cashout.hidden = !myUserId;
+    // Who is signed in is always on screen: their picture, their name, their balance.
+    const identity = myAccountIdentity();
+    const key = JSON.stringify([identity.pubkey, identity.picture, identity.name, identity.npub]);
+    if (cashout.dataset.identity !== key) {
+      cashout.dataset.identity = key;
+      cashout.innerHTML = `<span class="account-chip-avatar wallet-identity-avatar" data-avatar-seed="${esc(identity.pubkey || '')}">${identity.picture
+        ? `<img class="avatar-photo" src="${esc(identity.picture)}" alt="" referrerpolicy="no-referrer">` : (identity.pubkey ? window.StacksAvatars.render(identity.pubkey) : '')}</span>`
+        + '<span class="account-chip-name"></span><span class="account-chip-balance"></span>';
+      wireIdentityAvatars(cashout);
+    }
+    const label = identity.name || (identity.npub ? `${identity.npub.slice(0, 10)}…${identity.npub.slice(-4)}` : 'Account');
+    cashout.querySelector('.account-chip-name').textContent = label;
+    cashout.querySelector('.account-chip-balance').textContent = fmtAccount(availableCashoutSats || 0);
+    cashout.title = `Signed in as ${identity.name ? identity.name + ' · ' : ''}${identity.npub || ''}`;
+    cashout.setAttribute('aria-label', `Account: ${label}, balance ${fmtAccount(availableCashoutSats || 0)}`);
+    // Phones keep the account controls in the menu, so the picture alone sits
+    // in the corner of the table and opens the account.
+    const corner = $('mobileAccountAvatar');
+    if (corner) {
+      corner.hidden = !myUserId;
+      if (corner.dataset.identity !== key) {
+        corner.dataset.identity = key;
+        corner.innerHTML = cashout.querySelector('.account-chip-avatar').outerHTML;
+        wireIdentityAvatars(corner);
+      }
+      corner.title = cashout.title;
+      corner.setAttribute('aria-label', `Your account: signed in as ${label}`);
+    }
+  }
   // The corner shows only the essentials; profile and sign-out live in the menu.
   document.body.classList.toggle('signed-in', !!myUserId);
   const who = $('signedInAs');
@@ -1191,9 +1240,13 @@ function setupCommonSocketHandlers() {
     showToast(error.message);
     requestWalletState();
   });
+  // The server says which version it is running on every connection. A page
+  // loaded before a release keeps its old code until reloaded, so say so.
+  socket.on('server-version', info => handleServerVersion(info?.version));
   socket.on('wallet-state', state => {
     if (state.tableId !== myTableId || state.userId !== myPubkeyHex) return;
     availableCashoutSats = state.availableSats || 0;
+    if (state.account) { serverAccountIdentity = state.account; updateWalletButtons(); }
     setAccountCurrency(state.currency);
     if (['cashout','cashout-pending'].includes(walletView)) renderCashoutState(state);
     // The deposit screen keeps its address and QR code; only the list of coins on their way is redrawn.
@@ -1361,7 +1414,10 @@ function setupCommonSocketHandlers() {
     }
   });
 
-  socket.on('disconnect', () => {
+  socket.on('disconnect', (reason) => {
+    // When the server itself closes the connection (it does on every restart),
+    // Socket.IO does not try again on its own. Keep trying until it is back.
+    if (reason === 'io server disconnect') reconnectAfterServerClose(socket);
     tableMotion.cancel();
     clearTimer();
     clearTableResult();
@@ -2785,6 +2841,50 @@ function updateConnectionStatus(connected, name) {
 // ============================================================
 //  TOAST NOTIFICATIONS
 // ============================================================
+// ---- Coming back after the server closed the connection ------------------------
+// Tries again after 1, 2, 4 ... up to 10 seconds, for as long as this is still
+// the page's socket and it is not connected.
+function reconnectAfterServerClose(target, delay = 1000) {
+  setTimeout(() => {
+    if (target !== socket || target.connected) return;
+    try { target.connect(); } catch (_) { /* tried again below */ }
+    reconnectAfterServerClose(target, Math.min(delay * 2, 10000));
+  }, delay);
+}
+
+// ---- A newer version of the site than this page -------------------------------
+const PAGE_VERSION = document.querySelector('meta[name="app-version"]')?.content || null;
+let knownServerVersion = PAGE_VERSION;
+function handleServerVersion(version) {
+  if (typeof version !== 'string' || !version) return;
+  if (!knownServerVersion) { knownServerVersion = version; return; } // a page with no stamp trusts the first answer
+  if (version === knownServerVersion) return;
+  knownServerVersion = version;
+  showUpdateNotice(version);
+}
+function showUpdateNotice(version) {
+  let bar = $('updateNotice');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'updateNotice';
+    bar.className = 'update-notice';
+    bar.setAttribute('role', 'status');
+    bar.innerHTML = '<span>The site has been updated. Reload to get the latest version.</span><button type="button" data-action="reload-page">Reload</button>';
+    document.body.appendChild(bar);
+  }
+  // Someone idle and unseated is simply moved to the new version. Anyone
+  // seated, typing or in a dialog keeps their place and gets the notice. One
+  // automatic reload per version at most, so a cached page cannot loop.
+  const busy = !!mySeat || !!document.querySelector('.wallet-modal-overlay:not(.hidden), dialog[open], #loginOverlay:not(.hidden)')
+    || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+  let reloadedFor = null;
+  try { reloadedFor = sessionStorage.getItem('ss_reloadedFor'); } catch (_) { /* storage unavailable */ }
+  if (!busy && reloadedFor !== version) {
+    try { sessionStorage.setItem('ss_reloadedFor', version); } catch (_) { return; }
+    setTimeout(() => window.location.reload(), 1200);
+  }
+}
+
 function showToast(message, type) {
   const container = $('toastContainer');
   if (!container) return;
@@ -3168,8 +3268,11 @@ function showWalletModal(title, bodyHtml) {
     `<div class="wallet-modal">` +
     `<button class="wallet-close" data-action="close-wallet" aria-label="Close wallet dialog">&times;</button>` +
     `<div class="wallet-title" id="walletDialogTitle">${title}</div>` +
+    // Every money dialog says whose account it is, unless the screen already does.
+    (myUserId && mySessionToken && !bodyHtml.includes('class="wallet-identity"') ? window.StacksWalletUI.identityHTML(myAccountIdentity(), myPubkeyHex) : '') +
     bodyHtml +
     `</div>`;
+  wireIdentityAvatars(el);
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-modal', 'true');
   el.setAttribute('aria-labelledby', 'walletDialogTitle');
@@ -3559,6 +3662,7 @@ document.addEventListener('click', (e) => {
     case 'refresh-cashout': startCashout(); break;
     case 'copy-buyin-invoice': copyBuyinInvoice(); break;
     case 'close-wallet': closeWalletModal(); break;
+    case 'reload-page': window.location.reload(); break;
     case 'confirm-share-hand': confirmHandShare(); break;
     case 'submit-bunker': submitBunkerLogin(); break;
     case 'nip07-login': handleNIP07Login(); break;
