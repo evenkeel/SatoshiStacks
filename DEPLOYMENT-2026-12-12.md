@@ -219,6 +219,39 @@ phone size. On the live site the served files match the commit, the wallet
 figures are unchanged by the switch, and the one page that was open
 reconnected by itself.
 
+A twelfth release followed at 00:51:50 UTC: commit `554bb96` (branch
+`silo-1m`) in `/opt/satoshistacks-releases/554bb96`, backup
+`/var/backups/satoshistacks/release-20261213T005150Z`, 482 tests passed on the
+server first. It is the running release; its rollback returns to `dcbbf51`
+(which knows Silo 1000, not Silo 1M: see the runbook on changing a table).
+
+- **The Scruple table is now Silo 1M** at `/silo1m`: blinds 5,000/10,000
+  grains, buy-in 200,000 to 1,000,000. Silo 1000 (`/silo1000`, 500/1,000,
+  20,000 to 100,000) is retired; its address and every address outside the
+  app redirect to `/silo1m`. The rake is unchanged: 1% of a pot that sees a
+  flop, at most 3,000 grains.
+- A table's chips live in its saved state, so a retired table's saved state
+  is settled on start-up: stacks go back to accounts, the state is removed,
+  and a table saved mid-hand stops the start. On this switch the saved state
+  of Silo 1000 was empty and was removed (`[Recovery] Table silo1000 is
+  retired: 0 stack(s) returned to accounts`).
+- `/root/scruple-go-live.sh` was replaced by the release's copy (the old one
+  is kept as `/root/scruple-go-live.sh.before-silo1m`): it follows a renamed
+  table in Nginx, and its rollback clears an empty saved state the previous
+  release would not know.
+- The corner card's table name, stakes and seat count are centred under the
+  logo, and the two pink drips under the cross-out line are gone from the
+  felt logo.
+
+Before the switch the whole flow was rehearsed at the new stakes on the
+private devnet: 1,500,000 and 3,000,000 grains deposited, two 1,000,000 buy-ins
+(190,000 refused), three raked hands at 5,000/10,000 (600 grains of rake),
+three withdrawals, books at zero. After the switch, on the live site:
+`/`, `/silo1000` and unknown addresses answer 302 to `/silo1m`;
+`/api/tables` lists `silo1m` with the new stakes; the served files match the
+commit; wallet 911,772, owed 411,112, spare 500,660, books difference 0,
+payments open. No hand has been played for real grains at the new stakes yet.
+
 ## What changed for players
 
 - The home page goes to **Silo 1000**, a 500/1,000-grain table with a 20,000 to
