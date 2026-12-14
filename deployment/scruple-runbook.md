@@ -265,7 +265,10 @@ Set `ALERT_NTFY_URL` or `ALERT_NOSTR_NPUB`. Without one, alerts only reach the l
 7. **Float and first deposit.** Send the float, then make one small deposit and
    one small withdrawal yourself before telling anyone.
 
-Back up the wallet file and the database together. A database restored from
+Back up the wallet file and the database together. The nightly job
+(`backup-satoshistacks.sh`) does this: it archives the hot wallet file and, on an
+ecash site, the house ecash wallet folder next to each database copy, still
+encrypted. Passphrases are never part of a backup. A database restored from
 before a withdrawal was recorded, used with a wallet that already paid it, will
 believe the grains are still owed.
 

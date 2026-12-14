@@ -129,7 +129,9 @@ function createEcashSchema() {
     --   RESERVED  account debited, note not made yet
     --   UNCLAIMED note made and kept (encrypted) until the player imports it
     --   COLLECTED the mint shows it spent; our copy is deleted
-    --   FAILED    refused before anything was sent; the account was re-credited
+    --   FAILED    refused before anything was sent, or cancelled by the player
+    --             (last_error 'cancelled': the house took the uncollected note
+    --             back at the mint first); the account was re-credited
     --   REVIEW    outcome unknown; never refunded automatically
     CREATE TABLE IF NOT EXISTS xsl_ecash_withdrawals (
       ledger_id    INTEGER PRIMARY KEY REFERENCES xsl_ledger_entries(id) ON DELETE CASCADE,
@@ -144,11 +146,17 @@ function createEcashSchema() {
       issued_at    INTEGER,
       collected_at INTEGER,
       last_error   TEXT,
+      cancel_requested_at INTEGER,
+      cancel_note_key TEXT,
       created_at   INTEGER NOT NULL DEFAULT (strftime('%s','now'))
     );
     CREATE INDEX IF NOT EXISTS idx_xsl_ecash_withdrawals_state ON xsl_ecash_withdrawals(state);
     CREATE INDEX IF NOT EXISTS idx_xsl_ecash_withdrawals_user ON xsl_ecash_withdrawals(user_id);
   `);
+  // Set, before the mint is asked, when the player cancels an uncollected note.
+  try { db.exec('ALTER TABLE xsl_ecash_withdrawals ADD COLUMN cancel_requested_at INTEGER'); } catch (_) { /* already there */ }
+  // The cancelled note's key (as deposits know notes), so it can never be deposited afterwards.
+  try { db.exec('ALTER TABLE xsl_ecash_withdrawals ADD COLUMN cancel_note_key TEXT'); } catch (_) { /* already there */ }
 }
 
 // Scruple-only records beside the grains ledger.

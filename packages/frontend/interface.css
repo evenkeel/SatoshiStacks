@@ -275,3 +275,5 @@ body.poker-app .wallet-btn.wallet-btn-small { width: auto; min-height: 36px; mar
 @keyframes wallet-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .poker-app .wallet-working::before { animation: none; } }
 body.poker-app:not(.is-mobile) .wallet-modal:has(.wallet-ecash) { width: min(520px, calc(100vw - 32px)); }
+/* The note screen: the warnings sit right under the amount, beside the QR code, with no gap between them */
+body.poker-app:not(.is-mobile) .wallet-wide-note { grid-template-rows: auto 1fr; }

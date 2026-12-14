@@ -84,4 +84,5 @@ On a definitive failure, release the reservation, the same way a failed on-chain
 
 ## 8. Before the testnet site goes public
 - Hosting: Hashboards' recon found the Hetzner box too small, and the upgrade is on hold.
-- From the Dec 12 deployment notes: no alert channel; the hot wallet file isn't in backups; backups never leave the server. The new ecash wallet file needs backing up too.
+- From the Dec 12 deployment notes: no alert channel; backups never leave the server.
+- Wallet backups: `deployment/backup-satoshistacks.sh` now copies the hot wallet file and the house ecash wallet folder in the same nightly run as the database (same time stamp, still encrypted, passphrases not included). The server still runs the old script until the next `harden.sh` or a manual install, and the ecash wallet folder must sit at `/var/lib/satoshistacks/<name>/ecash-wallet` or be listed in `EXTRA_WALLET_PATHS`.

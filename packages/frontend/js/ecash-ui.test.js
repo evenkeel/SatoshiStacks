@@ -123,3 +123,20 @@ test('whatever the server sends is escaped', () => {
   assert.doesNotMatch(ecashNoteHTML({ amountGrains: 1000, note: evil }, evil), /<img/);
   assert.doesNotMatch(cashoutHTML(ecashOnly({ ecash: { ...ecash, notes: [{ requestId: evil, status: 'ready', amountGrains: 1000, note: 'x' }] } })), /<img/);
 });
+
+test('a ready note can be cancelled from the list and from the note screen; the mint fee is stated', () => {
+  const notes = [
+    { requestId: 'req-ready', status: 'ready', amountGrains: 30000, note: NOTE },
+    { requestId: 'req-cancelling', status: 'cancelling', amountGrains: 5000, note: null },
+  ];
+  const list = ecashNotesHTML({ notes });
+  assert.match(list, /data-action="cancel-ecash-note" data-request="req-ready">Cancel/);
+  assert.equal((list.match(/cancel-ecash-note/g) || []).length, 1, 'only a ready note can be cancelled');
+  assert.match(list, /Being cancelled/);
+  const screen = ecashNoteHTML({ requestId: 'req-ready', amountGrains: 30000, note: NOTE }, 'testnet', { swapFeeGrains: 1 });
+  assert.match(screen, /data-action="cancel-ecash-note" data-request="req-ready">Cancel this withdrawal/);
+  assert.match(screen, /The mint keeps a fee of 1\sgr when your wallet imports it/);
+  const withFee = cashoutHTML(ecashOnly({ ecash: { ...ecash, swapFeeGrains: 1 } }));
+  assert.match(withFee, /The mint keeps a fee of 1\sgr when your wallet imports the note; the site charges nothing/);
+  assert.doesNotMatch(withFee, /there is no fee/);
+});

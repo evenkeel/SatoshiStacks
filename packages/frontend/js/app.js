@@ -1382,12 +1382,27 @@ function setupCommonSocketHandlers() {
     if (result.status === 'ready' && result.note) { showEcashNote(result); return; }
     if (result.status === 'failed') showToast('The withdrawal could not be made. The amount is back in your account.');
     else showToast('Your ecash note is being prepared. It will appear under Ecash withdrawals in your account shortly.', 'info');
-    if (walletView === 'cashout-pending') { walletView = 'cashout'; lastCashoutView = ''; fetchWalletState().then(renderCashoutState).catch(error => showToast(error.message)); }
+    if (ecashCashoutWaiting()) backToAccountFromEcashCashout();
   });
   socket.on('ecash-cashout-error', ({ requestId, message } = {}) => {
     if (!ecashWithdrawal || (requestId && requestId !== ecashWithdrawal.requestId)) return;
     showToast(message || 'The withdrawal could not be made.');
-    if (walletView === 'cashout-pending') { walletView = 'cashout'; lastCashoutView = ''; fetchWalletState().then(renderCashoutState).catch(error => showToast(error.message)); }
+    if (ecashCashoutWaiting()) backToAccountFromEcashCashout();
+  });
+  socket.on('ecash-cancel-result', result => {
+    if (!result || result.requestId !== ecashCancel) return;
+    ecashCancel = null;
+    walletStateRequestedAt = 0;
+    if (result.status === 'cancelled') showToast(`Withdrawal cancelled. ${fmtAccount(result.amountGrains)} is back in your balance.`, 'info');
+    else showToast('Your withdrawal is being cancelled. Your balance will update shortly.', 'info');
+    if (walletView === 'ecash-cancel-pending') backToAccountFromEcashCashout(); else requestWalletState();
+  });
+  socket.on('ecash-cancel-error', ({ requestId, message } = {}) => {
+    if (requestId && requestId !== ecashCancel) return;
+    ecashCancel = null;
+    walletStateRequestedAt = 0;
+    showToast(message || 'The withdrawal could not be cancelled.');
+    if (walletView === 'ecash-cancel-pending') backToAccountFromEcashCashout(); else requestWalletState();
   });
   // An ecash withdrawal moved on: its note is ready, or the player's wallet collected it.
   socket.on('ecash-update', status => {
@@ -3153,15 +3168,37 @@ function confirmEcashDeposit() {
 }
 
 // ---- Ecash withdrawals: an amount in, a note out ----
+const ecashCashoutWaiting = () => walletView === 'ecash-cashout-pending';
+function backToAccountFromEcashCashout() {
+  walletView = 'cashout'; lastCashoutView = '';
+  fetchWalletState().then(renderCashoutState).catch(error => showToast(error.message));
+}
 function showEcashNote(note) {
   if (!note?.note) return;
   stopEcashScan();
   walletView = 'ecash-note';
   ecashShownNote = note;
-  showWalletModal('Your ecash note', window.StacksWalletUI.ecashNoteHTML(note, ecashNetwork));
+  showWalletModal('Your ecash note', window.StacksWalletUI.ecashNoteHTML(note, ecashNetwork, ecashOffer));
   const qr = $('ecashNoteQR');
   if (qr && typeof QRCode !== 'undefined') new QRCode(qr, { text: note.note, width: 220, height: 220, correctLevel: QRCode.CorrectLevel.L });
   else if (qr) qr.remove();
+}
+// Cancel a note nobody has collected: the site takes it back and re-credits the account.
+let ecashCancel = null; // the request id being cancelled
+function cancelEcashNote(requestId) {
+  const note = (ecashOffer?.notes || []).find(n => n.requestId === requestId);
+  if (!note || walletBusy || ecashCancel) return;
+  if (!socket?.connected || !mySessionToken) { showToast('Not connected. Reconnect and try again.'); return; }
+  ecashCancel = requestId;
+  ecashShownNote = null;
+  walletView = 'ecash-cancel-pending';
+  showWalletModal('Cancelling withdrawal', `<p class="wallet-amount">Returning to your balance<br><b class="wallet-balance">${fmtAccount(note.amountGrains)}</b></p><p class="wallet-status wallet-working" role="status" aria-live="polite">Cancelling your withdrawal. This takes a few seconds…</p><p class="wallet-status wallet-custody">The note stops working once this is done. If a wallet has already collected it, the withdrawal stays as it is.</p>`);
+  socket.emit('ecash-cashout-cancel', { tableId: myTableId, sessionToken: mySessionToken, requestId });
+  setTimeout(() => {
+    if (ecashCancel !== requestId) return;
+    ecashCancel = null;
+    if (walletView === 'ecash-cancel-pending') { showToast('Still cancelling. Your account will show the result shortly; nothing is lost.', 'info'); backToAccountFromEcashCashout(); }
+  }, 60000);
 }
 async function copyEcashNote() {
   if (!ecashShownNote?.note) return;
@@ -3174,8 +3211,14 @@ async function confirmEcashCashout() {
   if (blocked) { showToast(blocked); return; }
   const token = mySessionToken;
   const amount = Number($('ecashWithdrawalAmount')?.value);
+  if (!Number.isSafeInteger(amount) || amount <= 0) { showToast('Enter a whole number of grains.'); return; }
   walletBusy = true;
-  document.querySelectorAll('#walletModal .wallet-btn').forEach(button => { button.disabled = true; });
+  // Say what is happening the moment the button is pressed, and keep saying it
+  // until the note is on screen: the balance drops first, and a balance that
+  // drops with nothing else on screen looks like lost money. This view is its
+  // own, so a balance update does not redraw the account over it.
+  walletView = 'ecash-cashout-pending';
+  showWalletModal('Withdrawing ecash', `<p class="wallet-amount">Withdrawing<br><b class="wallet-balance">${fmtAccount(amount)}</b></p><p class="wallet-status wallet-working" role="status" aria-live="polite">Preparing your ecash. This takes a few seconds…</p><p class="wallet-status wallet-custody">This amount has left your balance and is being turned into ecash for your wallet. It will appear here as soon as it is ready. If you close this window, you will find it under Ecash withdrawals in your account.</p>`);
   try {
     const funds = await fetchWalletState();
     if (funds.error) throw new Error(funds.error);
@@ -3187,12 +3230,18 @@ async function confirmEcashCashout() {
     if (limits.maxWithdrawalGrains && amount > limits.maxWithdrawalGrains) throw new Error(`The largest ecash withdrawal is ${fmtAccount(limits.maxWithdrawalGrains)}.`);
     if (token !== mySessionToken || !socket?.connected) throw new Error('Your session changed. Reconnect and check your balance before withdrawing.');
     if (!ecashWithdrawal || ecashWithdrawal.amount !== amount) ecashWithdrawal = { requestId: newRequestId(), amount };
-    walletView = 'cashout-pending';
-    socket.emit('ecash-cashout-request', { tableId: myTableId, sessionToken: token, amount, requestId: ecashWithdrawal.requestId });
-    showWalletModal('Making your ecash note', '<p class="wallet-status wallet-working" role="status">Your balance is reserved and the mint is making your note. This takes a few seconds…</p>');
+    const requestId = ecashWithdrawal.requestId;
+    socket.emit('ecash-cashout-request', { tableId: myTableId, sessionToken: token, amount, requestId });
+    // If no answer comes (a dropped connection), go back to the account: the
+    // withdrawal finishes on the server either way and the note waits there.
+    setTimeout(() => {
+      if (!ecashCashoutWaiting() || ecashWithdrawal?.requestId !== requestId) return;
+      showToast('Your ecash is still being prepared. It will appear under Ecash withdrawals in your account; nothing is lost.', 'info');
+      backToAccountFromEcashCashout();
+    }, 60000);
   } catch (error) {
     showToast(error.message || 'Withdrawal canceled');
-    document.querySelectorAll('#walletModal .wallet-btn').forEach(button => { button.disabled = false; });
+    if (ecashCashoutWaiting()) backToAccountFromEcashCashout();
   }
   finally { walletBusy = false; updateWalletButtons(); }
 }
@@ -3918,6 +3967,7 @@ document.addEventListener('click', (e) => {
     case 'confirm-ecash-cashout': confirmEcashCashout(); break;
     case 'show-ecash-note': showEcashNote((ecashOffer?.notes || []).find(n => n.requestId === actionEl.dataset.request)); break;
     case 'copy-ecash-note': copyEcashNote(); break;
+    case 'cancel-ecash-note': cancelEcashNote(actionEl.dataset.request); break;
     case 'refresh-cashout': stopEcashScan(); ecashShownNote = null; startCashout(); break;
     case 'copy-buyin-invoice': copyBuyinInvoice(); break;
     case 'close-wallet': closeWalletModal(); break;

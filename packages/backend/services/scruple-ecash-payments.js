@@ -139,6 +139,11 @@ function createScrupleEcashPayments(deps) {
   const depositById = id => sql.prepare('SELECT * FROM xsl_ecash_deposits WHERE id=?').get(id);
   const depositByRequest = id => sql.prepare('SELECT * FROM xsl_ecash_deposits WHERE request_id=?').get(id);
   const depositByKey = key => sql.prepare('SELECT * FROM xsl_ecash_deposits WHERE note_key=?').get(key);
+  // A withdrawal note its owner cancelled (or is cancelling). The house takes such
+  // a note back itself, and the helper would answer "received" for it again, so
+  // it must never also be credited as a deposit.
+  const cancelledNote = key => !!sql.prepare('SELECT 1 FROM xsl_ecash_withdrawals WHERE cancel_note_key=?').get(key);
+  const CANCELLED_NOTE = 'This note was cancelled by the player who withdrew it. It is no longer valid.';
   const depositSummary = row => ({ status: row.state === 'DONE' ? 'credited' : row.state === 'FAILED' ? 'failed' : 'pending',
     requestId: row.request_id, amountGrains: row.amount, feeGrains: 0 });
   const receiving = new Set(); // deposit rows this process is swapping right now
@@ -161,6 +166,7 @@ function createScrupleEcashPayments(deps) {
     catch (error) { throw new Error(playerMessage(error)); }
     if (decoded.amount < E().minDepositGrains) throw new Error(`The smallest ecash deposit is ${E().minDepositGrains} grains; this note is ${decoded.amount}.`);
     if (depositByKey(decoded.noteKey)?.state === 'DONE') throw new Error('This note was already used.');
+    if (cancelledNote(decoded.noteKey)) throw new Error(CANCELLED_NOTE);
     return { amountGrains: decoded.amount };
   }
 
@@ -212,6 +218,11 @@ function createScrupleEcashPayments(deps) {
   async function receiveInto(id, token) {
     const row = depositById(id);
     if (row.state === 'DONE') return depositSummary(row);
+    // Checked here, where deposits and cancels take turns, as well as at the door.
+    if (cancelledNote(row.note_key)) {
+      sql.prepare("UPDATE xsl_ecash_deposits SET state='FAILED', last_error='cancelled note', updated_at=? WHERE id=? AND state='PENDING'").run(nowSec(), id);
+      throw new Error(CANCELLED_NOTE);
+    }
     const started = now();
     let received;
     try { received = await ecash.receive(token); }
@@ -294,9 +305,12 @@ function createScrupleEcashPayments(deps) {
   function publicWithdrawal(id, { withNote = false } = {}) {
     const e = noteRow(id);
     if (!e) return null;
-    const status = e.state === 'UNCLAIMED' ? 'ready' : e.state === 'COLLECTED' ? 'collected' : e.state === 'FAILED' ? 'failed' : 'preparing';
+    const cancelling = e.state === 'UNCLAIMED' && !!e.cancel_requested_at;
+    const status = cancelling ? 'cancelling' : e.state === 'UNCLAIMED' ? 'ready' : e.state === 'COLLECTED' ? 'collected'
+      : e.state === 'FAILED' ? (e.last_error === 'cancelled' ? 'cancelled' : 'failed') : 'preparing';
     let note = null;
-    if (withNote && e.state === 'UNCLAIMED' && e.note_enc) {
+    // A note being cancelled is no longer shown: the house is taking it back.
+    if (withNote && e.state === 'UNCLAIMED' && !cancelling && e.note_enc) {
       try { note = unseal(e.note_enc); }
       catch (_) { alertOnce(`unseal:${id}`, `The stored note of ecash withdrawal ${id} cannot be decrypted. Was SCRUPLE_ECASH_NOTE_KEY changed? Operator review required.`); }
     }
@@ -439,7 +453,9 @@ function createScrupleEcashPayments(deps) {
   // the withdrawal is finished and our copy of the note is deleted.
   // Must run inside `exclusive`.
   async function markCollected() {
-    const rows = sql.prepare("SELECT ledger_id, tree_id, nullifier FROM xsl_ecash_withdrawals WHERE state='UNCLAIMED' ORDER BY ledger_id").all();
+    // A note being cancelled is left out: if it shows as spent, that may be the
+    // house taking it back, which finishCancel settles, not a collection.
+    const rows = sql.prepare("SELECT ledger_id, tree_id, nullifier FROM xsl_ecash_withdrawals WHERE state='UNCLAIMED' AND cancel_requested_at IS NULL ORDER BY ledger_id").all();
     for (let i = 0; i < rows.length; i += CHECKSTATE_BATCH) {
       const batch = rows.slice(i, i + CHECKSTATE_BATCH);
       const states = await ecash.checkstate(batch.map(r => ({ treeId: r.tree_id, nullifier: r.nullifier })));
@@ -455,6 +471,120 @@ function createScrupleEcashPayments(deps) {
         })();
         if (done) { observe(r.ledger_id, 'withdrawal_succeeded'); notify(r.ledger_id); }
       }
+    }
+  }
+
+  // ---- cancelling an uncollected note ------------------------------------------
+  // The player changed their mind before importing the note. The house holds a
+  // copy, so it swaps the note back into its own wallet at the mint, exactly as
+  // it takes in a deposit, and only once the mint has accepted that swap is the
+  // account re-credited. If the player's wallet got there first the mint
+  // refuses, and the withdrawal stands. The request is written down before the
+  // mint is asked, and from then on the note is hidden from the player and the
+  // collection check leaves it alone, so an interrupted cancel is finished by
+  // the maintenance pass and can never be both refunded and collected.
+  async function cancelWithdrawal({ userId, requestId }) {
+    if (!enabled()) throw new Error('Ecash is not available right now');
+    if (typeof requestId !== 'string' || !REQUEST_ID.test(requestId)) throw new Error('Invalid request id');
+    const row = db.getLedgerByHash(requestId, 'withdrawal');
+    const e = row && noteRow(row.id);
+    if (!e || e.user_id !== userId) throw new Error('That withdrawal was not found');
+    return exclusive(async () => {
+      const COLLECTED = 'This note has already been collected by a wallet, so it cannot be cancelled.';
+      const before = noteRow(row.id);
+      // The note's key, as deposits know notes: worked out offline, before anything is marked.
+      let key = before.cancel_note_key;
+      if (!key && before.state === 'UNCLAIMED' && before.note_enc) {
+        let decoded;
+        try { decoded = await ecash.decode(unseal(before.note_enc)); }
+        catch (_) { throw new Error('This withdrawal cannot be cancelled right now.'); }
+        if (!/^[0-9a-f]{64}$/.test(decoded.noteKey || '') || !(decoded.amount >= before.amount)) throw new Error('This withdrawal cannot be cancelled right now.');
+        key = decoded.noteKey;
+      }
+      const marked = sql.transaction(() => {
+        const current = noteRow(row.id);
+        if (current.state === 'FAILED' && current.last_error === 'cancelled') return 'done';
+        if (current.state === 'COLLECTED') throw new Error(COLLECTED);
+        if (current.state !== 'UNCLAIMED' || !current.note_enc || !key) throw new Error('This withdrawal cannot be cancelled right now.');
+        // The note has been handed to a deposit here (by anyone): it is collected, or about to be.
+        const deposit = depositByKey(key);
+        if (deposit && deposit.state !== 'FAILED') throw new Error(COLLECTED);
+        if (!current.cancel_requested_at) {
+          sql.prepare("UPDATE xsl_ecash_withdrawals SET cancel_requested_at=?, cancel_note_key=? WHERE ledger_id=? AND state='UNCLAIMED'").run(nowSec(), key, row.id);
+          observe(row.id, 'ecash_withdrawal_cancel_requested');
+        }
+        return 'marked';
+      })();
+      if (marked === 'marked') await finishCancel(row.id);
+      const after = publicWithdrawal(row.id);
+      if (after.status === 'ready' || after.status === 'collected') throw new Error('This note has already been collected by a wallet, so it cannot be cancelled.');
+      return after;
+    });
+  }
+
+  // Take the note back and re-credit, or find out that it was collected after all.
+  // Safe to repeat: the helper answers from its journal if it already took the note.
+  // Must run inside `exclusive`.
+  async function finishCancel(id) {
+    const e = noteRow(id);
+    if (!e || e.state !== 'UNCLAIMED' || !e.cancel_requested_at) return;
+    let token;
+    try { token = unseal(e.note_enc); }
+    catch (_) {
+      sql.prepare("UPDATE xsl_ecash_withdrawals SET state='REVIEW', last_error='cancel: note unreadable' WHERE ledger_id=?").run(id);
+      alert(`Ecash withdrawal ${id} (${e.amount} grains, player ${short(e.user_id)}): the player cancelled it but the stored note cannot be decrypted. Nothing was refunded. Operator review required.`);
+      return;
+    }
+    let received;
+    try { received = await ecash.receive(token); }
+    catch (error) {
+      if (error.code === 'ALREADY_SPENT') {
+        // A wallet took it first: the withdrawal stands, and the collection check finishes it.
+        sql.prepare('UPDATE xsl_ecash_withdrawals SET cancel_requested_at=NULL, cancel_note_key=NULL WHERE ledger_id=?').run(id);
+        notify(id);
+        return;
+      }
+      if (DEFINITIVE_DEPOSIT_FAILURES.has(error.code)) {
+        sql.prepare("UPDATE xsl_ecash_withdrawals SET state='REVIEW', last_error=? WHERE ledger_id=?").run(`cancel: ${String(error.code)}`, id);
+        alert(`Ecash withdrawal ${id} (${e.amount} grains, player ${short(e.user_id)}): the player cancelled it but the mint refused the note (${error.code}). Nothing was refunded. Operator review required.`);
+        return;
+      }
+      // Not knowing is not the same as failing: stays marked, and the next pass asks again.
+      alertOnce(`cancel:${id}`, `Ecash withdrawal ${id}: cancelling could not be completed yet (${String(error.code || 'error')}): ${error.message}. It is retried.`);
+      return;
+    }
+    // The note must be worth at least the withdrawal (it is normally exactly that).
+    if (received.noteKey !== e.cancel_note_key || !Number.isSafeInteger(received.amount) || received.amount < e.amount
+      || !Number.isSafeInteger(received.received) || received.received <= 0 || received.received > received.amount) {
+      sql.prepare("UPDATE xsl_ecash_withdrawals SET state='REVIEW', last_error='cancel: unexpected answer' WHERE ledger_id=?").run(id);
+      alert(`Ecash withdrawal ${id} (${e.amount} grains, player ${short(e.user_id)}): the helper's answer to taking the cancelled note back does not match it. Nothing was refunded. Operator review required.`);
+      return;
+    }
+    // The mint accepted the swap: the note is the house's again. Re-credit, once.
+    const refunded = sql.transaction(() => {
+      const current = noteRow(id);
+      if (!current || current.state !== 'UNCLAIMED' || !current.cancel_requested_at) return null;
+      if (!db.transitionLedgerStatus(id, ['in_flight'], 'failed')) return null;
+      const ledger = db.getLedgerById(id);
+      db.creditAccount(ledger.user_id, ledger.table_id, 'withdrawal_refunded', ledger.amount_sats);
+      db.updateLedgerStatus(id, 'refunded', { settledAt: nowSec() });
+      sql.prepare("UPDATE xsl_ecash_withdrawals SET state='FAILED', note_enc=NULL, last_error='cancelled', fee=COALESCE(fee,0)+? WHERE ledger_id=?")
+        .run(received.amount - received.received, id);
+      if (!received.reused && house.balance !== null) house.balance += received.received;
+      return ledger;
+    })();
+    if (!refunded) return;
+    observe(id, 'ecash_withdrawal_cancelled');
+    console.log(`[Ecash] Withdrawal cancelled: ${e.amount} grains back to player ${short(e.user_id)}, request ${short(e.request_id)}`);
+    // The player asked for this, so it is not announced as a failed payment
+    // (onRefund): the update below tells their screen it was cancelled.
+    notify(id);
+  }
+  async function finishCancels() {
+    const rows = sql.prepare("SELECT ledger_id FROM xsl_ecash_withdrawals WHERE state='UNCLAIMED' AND cancel_requested_at IS NOT NULL ORDER BY ledger_id").all();
+    for (const r of rows) {
+      try { await finishCancel(r.ledger_id); }
+      catch (error) { alertOnce(`cancel:${r.ledger_id}`, `Ecash withdrawal ${r.ledger_id}: cancelling could not be completed: ${error.message}`); }
     }
   }
 
@@ -479,7 +609,7 @@ function createScrupleEcashPayments(deps) {
         if (house.balance === null) throw new Error(`The house ecash wallet cannot be read: ${error.message}`);
         alertOnce('house', `The house ecash wallet could not be read (${error.message}). Using the last known balance.`);
       }
-      const steps = [['pending deposits', settlePendingDeposits], ['withdrawals', advanceWithdrawals], ['collected notes', markCollected]];
+      const steps = [['pending deposits', settlePendingDeposits], ['withdrawals', advanceWithdrawals], ['cancelled notes', finishCancels], ['collected notes', markCollected]];
       for (const [name, step] of steps) {
         try { await step(); }
         catch (error) { alertOnce(`step:${name}`, `Ecash maintenance (${name}) failed: ${error.message}`); }
@@ -515,7 +645,9 @@ function createScrupleEcashPayments(deps) {
   }
   function limits() {
     return { minDepositGrains: E().minDepositGrains, minWithdrawalGrains: E().minWithdrawalGrains, maxWithdrawalGrains: E().maxWithdrawalGrains,
-      depositsEnabled: depositsEnabled(), withdrawalsEnabled: withdrawalsEnabled() };
+      depositsEnabled: depositsEnabled(), withdrawalsEnabled: withdrawalsEnabled(),
+      // What the mint keeps from the player's wallet when it takes a withdrawal note in.
+      swapFeeGrains: Number.isSafeInteger(house.swapFeeGrains) ? house.swapFeeGrains : null };
   }
   // The operator's view: what the house holds in ecash, what is still out, and what the mint has cost.
   function report() {
@@ -523,6 +655,8 @@ function createScrupleEcashPayments(deps) {
     const deposits = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS grains, COALESCE(SUM(fee),0) AS fees FROM xsl_ecash_deposits WHERE state='DONE'");
     const issued = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS grains, COALESCE(SUM(fee),0) AS fees FROM xsl_ecash_withdrawals WHERE state IN ('UNCLAIMED','COLLECTED')");
     const uncollected = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS grains, MIN(issued_at) AS oldest FROM xsl_ecash_withdrawals WHERE state='UNCLAIMED'");
+    // A cancelled withdrawal cost two swaps: making the note and taking it back.
+    const cancelled = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS grains, COALESCE(SUM(fee),0) AS fees FROM xsl_ecash_withdrawals WHERE state='FAILED' AND last_error='cancelled'");
     const waiting = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS grains FROM xsl_ecash_withdrawals WHERE state='RESERVED'");
     const review = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS grains FROM xsl_ecash_withdrawals WHERE state='REVIEW'");
     const pending = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS grains FROM xsl_ecash_deposits WHERE state='PENDING'");
@@ -535,13 +669,14 @@ function createScrupleEcashPayments(deps) {
       pendingDeposits: { count: pending.n, grains: pending.grains },
       waitingWithdrawals: { count: waiting.n, grains: waiting.grains },
       review: { count: review.n, grains: review.grains },
-      swapFeesPaidGrains: deposits.fees + issued.fees,
+      swapFeesPaidGrains: deposits.fees + issued.fees + cancelled.fees,
+      cancelledWithdrawals: { count: cancelled.n, grains: cancelled.grains },
       lostSends: house.lostSends,
     };
   }
 
   return {
-    requestDeposit, previewDeposit, requestWithdrawal,
+    requestDeposit, previewDeposit, requestWithdrawal, cancelWithdrawal,
     maintain, verifyMint,
     walletGrains, owns,
     playerNotes, limits, report,

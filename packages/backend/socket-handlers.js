@@ -257,7 +257,7 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
     const objectEvents = new Set(['observe-table', 'observer-authenticate', 'join-waitlist',
       'leave-waitlist', 'waitlist-accept', 'chat-message', 'join-table', 'action',
       'sit-back-in', 'sit-out', 'rebuy', 'buyin-request', 'cashout-request', 'wallet-state-request', 'account-deposit-request', 'table-cashout-request',
-      'ecash-deposit-request', 'ecash-cashout-request', 'ecash-note-check']);
+      'ecash-deposit-request', 'ecash-cashout-request', 'ecash-cashout-cancel', 'ecash-note-check']);
     socket.use(([event, payload], next) => {
       if (objectEvents.has(event) && (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
           (payload.sessionToken !== undefined && (typeof payload.sessionToken !== 'string' || payload.sessionToken.length > 256)))) {
@@ -917,6 +917,17 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
         const result = await ready.ecash.requestWithdrawal({ userId: ready.userId, amount, requestId });
         socket.emit('ecash-cashout-result', result);
       } catch (error) { socket.emit('ecash-cashout-error', { requestId: typeof requestId === 'string' ? requestId.slice(0, 64) : null, message: error.message }); }
+    });
+
+    // The player changed their mind about a note nobody has collected yet.
+    socket.on('ecash-cashout-cancel', async ({ tableId, sessionToken, requestId }) => {
+      const id = typeof requestId === 'string' ? requestId.slice(0, 64) : null;
+      try {
+        const ready = ecashRequest('ecash-cashout-cancel', { tableId, sessionToken });
+        if (!ready) return;
+        const result = await ready.ecash.cancelWithdrawal({ userId: ready.userId, requestId });
+        socket.emit('ecash-cancel-result', result);
+      } catch (error) { socket.emit('ecash-cancel-error', { requestId: id, message: error.message }); }
     });
 
     socket.on('wallet-state-request', ({ tableId, sessionToken } = {}) => {
