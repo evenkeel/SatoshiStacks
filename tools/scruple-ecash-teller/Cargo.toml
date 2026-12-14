@@ -6,8 +6,7 @@ license = "UNLICENSED"
 publish = false
 description = "SatoshiStacks house ecash helper: swaps players' Scruple ecash notes in and out of the house wallet."
 
-# Upstream Scruple ecash code, pinned by commit and never edited. The same pin as
-# ~/Desktop/Hashboards/harness, whose tests are the working reference for this mint.
+# Upstream Scruple ecash code, pinned by commit and never edited.
 # Kept apart from tools/scruple-teller on purpose: that helper holds the on-chain
 # hot wallet and must not pull in the ecash crates.
 [dependencies]

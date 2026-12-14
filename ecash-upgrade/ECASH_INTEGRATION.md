@@ -44,9 +44,9 @@ A working subset of SIP-0002 v1.1, limited to the parts this site uses. The full
 ## The mint
 - `https://testmint.scruple.money` (testnet, 3-of-4). `federation_id` `b5786e95…028d5f`.
 - Crates: `scruple-cash-core`, `scruple-cash-zk`, `scruple-cash-wallet` from `scruple-money/scruple-mint` @ `bf7a8e2260dc2cd7ca65b5508dcdb09112cac19d`.
-- Working example: `~/Desktop/Hashboards/harness` (`src/lib.rs` opens a wallet and client; `src/bin/fund.rs` funds one).
+- Working example: this repo's own `tools/scruple-ecash-teller` (`src/main.rs`), with the live tests behind `ECASH_LIVE_TEST=1`. A player's test wallet: `node scripts/run-testnet-ecash.cjs wallet ...`.
 
-## Measured latency (Hashboards finding 001, not the spec)
+## Measured latency (measured 2026-12-13, not the spec)
 | Step | Time |
 |---|---|
 | STARK proving, native (server) | **~1.7–2.5 s** |

@@ -27,13 +27,13 @@ Add **ecash as a way to deposit into and withdraw from the existing account.** N
 | Goal | How |
 |---|---|
 | **Free** | The mint charges **1 grain per swap** (`swap_fee_grains: 1`). **The house pays it**, so the player is credited or paid the full amount. Compare: on-chain withdrawals charge a 1,000-grain fee plus network fee. |
-| **Fast** | One swap each way. Proving takes ~2 s on the server (measured by Hashboards). There are no blocks to wait for, against ~10 minutes for an on-chain withdrawal. |
+| **Fast** | One swap each way. Proving takes ~2 s on the server (measured 2026-12-13). There are no blocks to wait for, against ~10 minutes for an on-chain withdrawal. |
 | **Final** | A deposit is final once the mint accepts the swap. There's no 0-conf double-spend risk, unlike instant on-chain deposits. |
 | **Private** | No on-chain addresses or transactions. The mint can't see amounts or link the note to the player, and nothing shows on the chain. *Honest limit:* the site still knows which account deposited or withdrew how much, as with any account-based site. |
 
 ## 4. How it works
 
-Everything ecash runs **on the server**, through one new Rust helper, `tools/scruple-ecash-teller`. It uses the `scruple-mint` crates pinned at `bf7a8e2`, set up like `~/Desktop/Hashboards/harness`. Node calls it the same way it calls the existing `scruple-teller`.
+Everything ecash runs **on the server**, through one new Rust helper, `tools/scruple-ecash-teller`. It uses the `scruple-mint` crates pinned at `bf7a8e2` and fetched from GitHub by cargo. Node calls it the same way it calls the existing `scruple-teller`.
 
 The browser never talks to the mint. That also sidesteps the mint's missing CORS headers and the 13-second browser proving.
 
@@ -63,7 +63,7 @@ On a definitive failure, release the reservation, the same way a failed on-chain
 - **Startup guard:** refuse to start with ecash on unless the instance network and `federation_id` match the mint's `/v1/info`. Testnet ecash must never touch mainnet accounts.
 - The mainnet site is untouched, with ecash off.
 
-## 6. Mint facts (from Hashboards recon, 2026-12-13)
+## 6. Mint facts (checked 2026-12-13)
 
 | | |
 |---|---|
@@ -83,6 +83,6 @@ On a definitive failure, release the reservation, the same way a failed on-chain
 5. UI: an "Ecash" tab in Deposit and in Withdraw, plus uncollected notes in the account panel.
 
 ## 8. Before the testnet site goes public
-- Hosting: Hashboards' recon found the Hetzner box too small, and the upgrade is on hold.
+- Hosting: the Hetzner box was found too small (2026-12-13), and the upgrade is on hold.
 - From the Dec 12 deployment notes: no alert channel; backups never leave the server.
 - Wallet backups: `deployment/backup-satoshistacks.sh` now copies the hot wallet file and the house ecash wallet folder in the same nightly run as the database (same time stamp, still encrypted, passphrases not included). The server still runs the old script until the next `harden.sh` or a manual install, and the ecash wallet folder must sit at `/var/lib/satoshistacks/<name>/ecash-wallet` or be listed in `EXTRA_WALLET_PATHS`.

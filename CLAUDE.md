@@ -10,7 +10,7 @@ A live (currently closed for construction) real-money Scruple poker site with a 
 - Backend: Express 4, Socket.IO 4, better-sqlite3, nostr-tools, helmet
 - Frontend: vanilla JS + CSS, no build step (`packages/frontend/js/*.js`)
 - Rust helper: `tools/scruple-teller` (pinned `scruple` crate v0.0.6), called from `services/scruple-teller.js`
-- **New** Rust helper: `tools/scruple-ecash-teller` (pinned `scruple-mint@bf7a8e2`), modelled on `~/Desktop/Hashboards/harness`
+- **New** Rust helper: `tools/scruple-ecash-teller` (pinned `scruple-mint@bf7a8e2`, fetched from GitHub by cargo)
 - **eCash network: TESTNET only.** Mint `https://testmint.scruple.money`, federation `b5786e95336b32259468f7fd2ccf0dfed3619d51896bffcddd17a5f4f0028d5f`
 - Tests: `npm test` (`node --test`, in-memory SQLite, 486 passing as of `a2f7afc`)
 - Deploys: see `deployment/` and the DEPLOYMENT-*.md logs (release folders, PM2, backups, rollback)
@@ -35,7 +35,8 @@ A live (currently closed for construction) real-money Scruple poker site with a 
 8. **Never log secrets:** note secrets, full `scashA` strings, seeds, passphrases. Log a short hash only.
 9. **Crypto in Rust, orchestration in Node.** eCash operations are subcommands of the separate `scruple-ecash-teller` binary that return JSON. Don't add the ecash crates to `scruple-teller`.
 12. **Testnet ecash never touches mainnet.** eCash runs only on an instance with `SCRUPLE_NETWORK=testnet`, its own DB and wallet. Refuse to start if the instance network or federation_id doesn't match the mint's `/v1/info`.
-13. **Never print or commit wallet files or seeds**, including the Hashboards `.wallets/`.
+13. **Never print or commit wallet files or seeds** (`.testnet/` holds this project's own test wallets).
+14. **This project stands alone.** Don't read from, build in, copy from or depend on any other project folder on this machine (Hashboards included). Everything it needs is in this repo or fetched from upstream by the pinned build. Sharing a Scruple node or the mint with another project over the network is fine; sharing files, wallets, databases or build output is not.
 10. **Keep the existing test count green.** Add tests; don't loosen any.
 11. **Don't deploy, push, or change the live server** without the owner's explicit OK. Follow the existing release and backup procedure when he does.
 

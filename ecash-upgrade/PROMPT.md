@@ -8,12 +8,12 @@ You're working on Satoshi Stacks (`evenkeel/SatoshiStacks`), a real-money Scrupl
 
 **Step 0: report back before writing code.**
 1. Run `npm test` and report the baseline count.
-2. Read `~/Desktop/Hashboards/harness` (Cargo.toml, `src/lib.rs`, `src/bin/fund.rs`, `tests/`) and `~/Desktop/Hashboards/docs/scruple-findings/`. That's the working reference for the testnet mint. Never open, print or copy anything in `.wallets/`.
+2. Read the upstream wallet integration guide (`docs/WALLET_INTEGRATION.md` in `scruple-money/scruple-mint` at the pinned commit). That's the working reference for the testnet mint. This project stands alone: do not read from or depend on any other project folder on this machine.
 3. GET `https://testmint.scruple.money/v1/info` and confirm: network testnet, the federation_id in CLAUDE.md, status ACTIVE, `swap_fee_grains`.
 4. Read `services/scruple-payments.js`, `services/table-transfers.js`, the deposit/cashout handlers in `socket-handlers.js`, `database.js` (`xsl_` tables, `creditAccount`/`debitAccount`) and `config.js`. In under a page, propose where the two flows attach and how the testnet-only instance is configured. **Wait for my OK.**
 
 **Then build, in order, with tests at each step, all behind `SCRUPLE_ECASH_ENABLED` (default false):**
-1. `tools/scruple-ecash-teller`: a Rust binary with dependencies pinned like the Hashboards harness. Subcommands `info`, `receive`, `send`, `checkstate`, `balance`, `fund-address`, `fund-claim`. JSON on stdout, passphrase via env, wallet file locked like `scruple-teller`.
+1. `tools/scruple-ecash-teller`: a Rust binary with dependencies pinned by commit. Subcommands `info`, `receive`, `send`, `checkstate`, `balance`, `fund-address`, `fund-claim`. JSON on stdout, passphrase via env, wallet file locked like `scruple-teller`.
 2. `services/scruple-ecash.js`, which wraps the helper, plus a FakeMint for unit tests (already-spent note, lost response then retry, mint down). Add live testmint tests gated behind an env var.
 3. Additive migration: `xsl_ecash_deposits`, `xsl_ecash_withdrawals`.
 4. Deposit: validate → save receipt with `request_id` → receive → credit the **full** amount in one transaction (the house pays the 1-grain fee).
