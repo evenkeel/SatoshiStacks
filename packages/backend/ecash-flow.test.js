@@ -131,6 +131,30 @@ test('a player deposits a note, sees the balance, withdraws a note and sees it c
     assert.deepEqual([state.ecash.notes[0].status, state.ecash.notes[0].note, state.pendingWithdrawalSats, state.availableSats], ['collected', null, 0, 35000]);
     assert.equal((await base.maintain()).ok, true);
 
+    // One payment at a time: a withdrawal asked for while the house wallet is busy
+    // hears its place in line, then that its turn has come, then gets its note.
+    const places = [];
+    a.on('ecash-queue', place => places.push(place));
+    const readBalance = mint.api.balance;
+    let release = null;
+    mint.api.balance = async () => { await new Promise(resolve => { release = resolve; }); return readBalance.call(mint.api); };
+    const busy = ecash.maintain(); // holds the house wallet until released
+    const result = next(a, 'ecash-cashout-result');
+    const told = next(a, 'ecash-queue');
+    a.emit('ecash-cashout-request', { ...mine, amount: 5000, requestId: 'cashout-request-line' });
+    assert.deepEqual(await told, { requestId: 'cashout-request-line', ahead: 1 });
+    mint.api.balance = readBalance;
+    release();
+    await busy;
+    const queued = await result;
+    assert.equal(queued.status, 'ready');
+    assert.deepEqual(places, [{ requestId: 'cashout-request-line', ahead: 1 }, { requestId: 'cashout-request-line', ahead: 0 }]);
+    // Taken back, so the account is as it was.
+    const undone = await request(a, 'ecash-cashout-cancel', { ...mine, requestId: 'cashout-request-line' }, 'ecash-cancel-result');
+    assert.equal(undone.status, 'cancelled');
+    assert.equal(places.length, 2, 'nothing waits in an empty line');
+    a.off('ecash-queue');
+
     // With the switch off the events answer that ecash is not available, and the wallet view has no ecash block.
     ecashOn = false;
     assert.match((await request(a, 'ecash-cashout-request', { ...mine, amount: 5000, requestId: 'cashout-request-3' }, 'ecash-cashout-error')).message, /not available on this site/);

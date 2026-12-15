@@ -140,3 +140,11 @@ test('a ready note can be cancelled from the list and from the note screen; the 
   assert.match(withFee, /The mint keeps a fee of 1\sgr when your wallet imports the note; the site charges nothing/);
   assert.doesNotMatch(withFee, /there is no fee/);
 });
+
+test('the waiting screen says how many payments are in front, then goes back to the working line', () => {
+  const { ecashQueueText } = require('./wallet-ui');
+  const working = 'Preparing your ecash. This takes a few seconds…';
+  assert.match(ecashQueueText(1, working), /^You are in line: 1 payment is ahead of yours\..*as soon as it is done\.$/);
+  assert.match(ecashQueueText(3, working), /^You are in line: 3 payments are ahead of yours\..*as soon as they are done\.$/);
+  for (const turn of [0, -1, 1.5, null, undefined, 'soon']) assert.equal(ecashQueueText(turn, working), working);
+});

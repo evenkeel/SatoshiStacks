@@ -670,3 +670,29 @@ test('a deposit that was waiting when its note was cancelled credits nothing', a
   assert.equal(balance('alice') + balance('bob'), 50000 + (balance('bob') ? 30000 : 0), 'the 30,000 is credited at most once');
   assert.equal(ctx.base.booksReport().differenceSats, 0);
 });
+
+// ---------------------------------------------------------------- the line
+
+test('payments run one at a time, and each waiting player is told their place as the line moves', async () => {
+  const ctx = setup();
+  const players = ['a1'.repeat(32), 'b2'.repeat(32), 'c3'.repeat(32)];
+  for (const p of players) await fund(ctx, p, 20000);
+  const told = players.map(() => []);
+  const results = await Promise.all(players.map((userId, i) =>
+    ctx.ecash.requestWithdrawal({ userId, amount: 5000, requestId: rid(), onQueue: ahead => told[i].push(ahead) })));
+  assert.deepEqual(results.map(r => r.status), ['ready', 'ready', 'ready']);
+  assert.deepEqual(told, [[], [1, 0], [2, 1, 0]], 'the first is never kept waiting; the others count down to their turn');
+  assert.deepEqual(players.map(balance), [15000, 15000, 15000]);
+});
+
+test('a place-in-line report that throws never affects the payment', async () => {
+  const ctx = setup();
+  const [first, second] = ['d4'.repeat(32), 'e5'.repeat(32)];
+  await fund(ctx, first, 20000); await fund(ctx, second, 20000);
+  const [a, b] = await Promise.all([
+    ctx.ecash.requestWithdrawal({ userId: first, amount: 5000, requestId: rid() }),
+    ctx.ecash.requestWithdrawal({ userId: second, amount: 5000, requestId: rid(), onQueue: () => { throw new Error('socket gone'); } }),
+  ]);
+  assert.deepEqual([a.status, b.status, balance(first), balance(second)], ['ready', 'ready', 15000, 15000]);
+  assert.equal(ctx.refunds.length, 0);
+});

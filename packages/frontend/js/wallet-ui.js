@@ -93,6 +93,13 @@
         ? `<button type="button" class="wallet-btn secondary wallet-btn-small" data-action="show-ecash-note" data-request="${esc(n.requestId)}">Show note</button> <button type="button" class="wallet-btn secondary wallet-btn-small" data-action="cancel-ecash-note" data-request="${esc(n.requestId)}">Cancel</button>` : ''}</span></li>`).join('')}</ul>`;
   }
   // One withdrawal note, to copy or scan into a wallet.
+  // What the waiting screen says while an ecash payment is in line on the server:
+  // how many are in front, or the usual "working" line once its turn has come.
+  function ecashQueueText(ahead, working) {
+    const n = Number(ahead);
+    if (!Number.isSafeInteger(n) || n <= 0) return working;
+    return `You are in line: ${n === 1 ? '1 payment is' : `${n} payments are`} ahead of yours. Each takes a few seconds; yours starts as soon as ${n === 1 ? 'it is' : 'they are'} done.`;
+  }
   function ecashNoteHTML(note, network, ecash) {
     return `<div class="wallet-wide wallet-wide-deposit wallet-wide-note"><section class="wallet-col"><p class="wallet-amount">Your ecash note<br><b class="wallet-balance">${gr(note.amountGrains)}</b></p>`
       + `<p class="wallet-status">Import this note into your Scruple ecash wallet: copy it, or scan the QR code with the wallet.${mintFee(ecash) ? ` The mint keeps a fee of ${gr(mintFee(ecash))} when your wallet imports it.` : ''}${testnetNote(network)}</p></section>`
@@ -226,7 +233,7 @@
     body += '<p class="wallet-status wallet-custody">SatoshiStacks holds this bitcoin for you. Keep access to your Nostr signing key; it controls access to this account.</p>';
     return body + '<button class="login-back-btn" data-action="refresh-cashout">Refresh balance</button>';
   }
-  const api = { cashoutHTML, depositHTML, incomingHTML, identityHTML, ecashDepositHTML, ecashNoteHTML, ecashNotesHTML };
+  const api = { cashoutHTML, depositHTML, incomingHTML, identityHTML, ecashDepositHTML, ecashNoteHTML, ecashNotesHTML, ecashQueueText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.StacksWalletUI = api;
 })(typeof window !== 'undefined' ? window : globalThis);

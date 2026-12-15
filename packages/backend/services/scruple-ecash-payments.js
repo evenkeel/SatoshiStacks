@@ -90,10 +90,29 @@ function createScrupleEcashPayments(deps) {
   }
 
   // ---- one helper call at a time ----------------------------------------------
+  // `onPlace(ahead)` (optional) is told how many jobs are in front of this one:
+  // when it joins the line behind others, and again each time the line moves,
+  // down to 0 when its own turn starts. It only reports; it never changes the order.
   let queue = Promise.resolve();
-  function exclusive(task) {
-    const run = queue.then(task, task);
-    queue = run.catch(() => {});
+  const line = []; // every job waiting or running, oldest first
+  function tellLine(from = 1) {
+    for (let i = from; i < line.length; i += 1) {
+      if (!line[i].onPlace) continue;
+      try { line[i].onPlace(i); } catch (_) { /* telling a player their place must never affect a payment */ }
+    }
+  }
+  function exclusive(task, onPlace = null) {
+    const entry = { onPlace: typeof onPlace === 'function' ? onPlace : null };
+    line.push(entry);
+    if (line.length > 1) tellLine(line.length - 1);
+    const leave = () => {
+      line.splice(line.indexOf(entry), 1);
+      if (line[0] && line[0].onPlace) { try { line[0].onPlace(0); } catch (_) { /* as above */ } }
+      tellLine();
+    };
+    const turn = (value) => task(value);
+    const run = queue.then(turn, turn);
+    queue = run.then(leave, leave);
     return run;
   }
 
@@ -170,7 +189,7 @@ function createScrupleEcashPayments(deps) {
     return { amountGrains: decoded.amount };
   }
 
-  async function requestDeposit({ userId, token, requestId }) {
+  async function requestDeposit({ userId, token, requestId, onQueue = null }) {
     if (!depositsEnabled()) throw new Error('Ecash deposits are temporarily paused');
     if (typeof userId !== 'string' || !userId) throw new Error('Sign in to deposit');
     if (typeof requestId !== 'string' || !REQUEST_ID.test(requestId)) throw new Error('Invalid deposit request');
@@ -210,7 +229,7 @@ function createScrupleEcashPayments(deps) {
 
     if (receiving.has(row.id)) throw new Error('This note is already being deposited. One moment.');
     receiving.add(row.id);
-    try { return await exclusive(() => receiveInto(row.id, token)); }
+    try { return await exclusive(() => receiveInto(row.id, token), onQueue); }
     finally { receiving.delete(row.id); }
   }
 
@@ -322,7 +341,7 @@ function createScrupleEcashPayments(deps) {
     catch (_) { /* a notification must never affect the payment */ }
   }
 
-  async function requestWithdrawal({ userId, amount, requestId, onReserved = () => {} }) {
+  async function requestWithdrawal({ userId, amount, requestId, onReserved = () => {}, onQueue = null }) {
     if (!withdrawalsEnabled()) throw new Error('Ecash withdrawals are temporarily paused');
     if (typeof userId !== 'string' || !userId) throw new Error('Sign in to withdraw');
     if (typeof requestId !== 'string' || !REQUEST_ID.test(requestId)) throw new Error('Invalid withdrawal request');
@@ -370,7 +389,7 @@ function createScrupleEcashPayments(deps) {
 
     // Make the note now rather than on the next maintenance pass. Any failure
     // here leaves the request reserved for the maintenance pass to continue.
-    try { await exclusive(() => advanceWithdrawal(row.id)); }
+    try { await exclusive(() => advanceWithdrawal(row.id), onQueue); }
     catch (error) { alertOnce(`dispatch:${row.id}`, `Ecash withdrawal ${row.id} could not be sent yet: ${error.message}. It stays queued.`); }
     return publicWithdrawal(row.id, { withNote: true });
   }
@@ -483,7 +502,7 @@ function createScrupleEcashPayments(deps) {
   // mint is asked, and from then on the note is hidden from the player and the
   // collection check leaves it alone, so an interrupted cancel is finished by
   // the maintenance pass and can never be both refunded and collected.
-  async function cancelWithdrawal({ userId, requestId }) {
+  async function cancelWithdrawal({ userId, requestId, onQueue = null }) {
     if (!enabled()) throw new Error('Ecash is not available right now');
     if (typeof requestId !== 'string' || !REQUEST_ID.test(requestId)) throw new Error('Invalid request id');
     const row = db.getLedgerByHash(requestId, 'withdrawal');
@@ -519,7 +538,7 @@ function createScrupleEcashPayments(deps) {
       const after = publicWithdrawal(row.id);
       if (after.status === 'ready' || after.status === 'collected') throw new Error('This note has already been collected by a wallet, so it cannot be cancelled.');
       return after;
-    });
+    }, onQueue);
   }
 
   // Take the note back and re-credit, or find out that it was collected after all.

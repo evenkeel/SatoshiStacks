@@ -83,6 +83,6 @@ On a definitive failure, release the reservation, the same way a failed on-chain
 5. UI: an "Ecash" tab in Deposit and in Withdraw, plus uncollected notes in the account panel.
 
 ## 8. Before the testnet site goes public
-- Hosting: the Hetzner box was found too small (2026-12-13), and the upgrade is on hold.
+- Hosting: open question. An earlier note called the Hetzner box too small, but that may have been about another project sharing it. Measured for this site alone on 2026-12-14 (Apple M4): making a withdrawal note takes about 8 s and peaks near 2.3 GB of memory; taking in a deposit takes about 4 s and peaks near 1.2 GB. One ecash operation runs at a time. Check the server's real plan and try it there before deciding.
 - From the Dec 12 deployment notes: no alert channel; backups never leave the server.
 - Wallet backups: `deployment/backup-satoshistacks.sh` now copies the hot wallet file and the house ecash wallet folder in the same nightly run as the database (same time stamp, still encrypted, passphrases not included). The server still runs the old script until the next `harden.sh` or a manual install, and the ecash wallet folder must sit at `/var/lib/satoshistacks/<name>/ecash-wallet` or be listed in `EXTRA_WALLET_PATHS`.

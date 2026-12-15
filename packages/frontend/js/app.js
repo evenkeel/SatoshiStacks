@@ -1404,6 +1404,7 @@ function setupCommonSocketHandlers() {
     showToast(message || 'The withdrawal could not be cancelled.');
     if (walletView === 'ecash-cancel-pending') backToAccountFromEcashCashout(); else requestWalletState();
   });
+  socket.on('ecash-queue', ecashPlaceInLine);
   // An ecash withdrawal moved on: its note is ready, or the player's wallet collected it.
   socket.on('ecash-update', status => {
     walletStateRequestedAt = 0;
@@ -3157,14 +3158,32 @@ function confirmEcashDeposit() {
   stopEcashScan();
   walletView = 'ecash-deposit-pending';
   socket.emit('ecash-deposit-request', { tableId: myTableId, sessionToken: mySessionToken, token, requestId });
-  showWalletModal('Depositing ecash', '<p class="wallet-status wallet-working" role="status">Swapping your note at the mint. This takes a few seconds…</p>');
+  const working = 'Swapping your note at the mint. This takes a few seconds…';
+  showWalletModal('Depositing ecash', `<p class="wallet-status wallet-working" id="ecashWaitStatus" role="status" aria-live="polite">${working}</p>`);
   // If no answer comes (a dropped connection), go back to the account: the
   // deposit finishes on the server either way, and the balance shows it.
-  setTimeout(() => {
+  startEcashWait(requestId, working, () => {
     if (walletView !== 'ecash-deposit-pending' || ecashDeposit?.requestId !== requestId) return;
     showToast('Still working on your deposit. Your balance will update when it is done; nothing is lost.', 'info');
     startCashout();
-  }, 60000);
+  });
+}
+
+// The server runs one ecash payment at a time. While ours waits its turn the
+// screen says how many are in front, and the "no answer" fallback starts over
+// each time the server reports our place, so a short line never trips it.
+const ECASH_SILENCE_MS = 60000;
+let ecashWait = null; // { requestId, working, onSilence, timer }
+function startEcashWait(requestId, working, onSilence) {
+  if (ecashWait) clearTimeout(ecashWait.timer);
+  ecashWait = { requestId, working, onSilence, timer: setTimeout(onSilence, ECASH_SILENCE_MS) };
+}
+function ecashPlaceInLine({ requestId, ahead } = {}) {
+  if (!ecashWait || !requestId || requestId !== ecashWait.requestId) return;
+  clearTimeout(ecashWait.timer);
+  ecashWait.timer = setTimeout(ecashWait.onSilence, ECASH_SILENCE_MS);
+  const status = $('ecashWaitStatus');
+  if (status) status.textContent = window.StacksWalletUI.ecashQueueText(ahead, ecashWait.working);
 }
 
 // ---- Ecash withdrawals: an amount in, a note out ----
@@ -3192,13 +3211,13 @@ function cancelEcashNote(requestId) {
   ecashCancel = requestId;
   ecashShownNote = null;
   walletView = 'ecash-cancel-pending';
-  showWalletModal('Cancelling withdrawal', `<p class="wallet-amount">Returning to your balance<br><b class="wallet-balance">${fmtAccount(note.amountGrains)}</b></p><p class="wallet-status wallet-working" role="status" aria-live="polite">Cancelling your withdrawal. This takes a few seconds…</p><p class="wallet-status wallet-custody">The note stops working once this is done. If a wallet has already collected it, the withdrawal stays as it is.</p>`);
+  showWalletModal('Cancelling withdrawal', `<p class="wallet-amount">Returning to your balance<br><b class="wallet-balance">${fmtAccount(note.amountGrains)}</b></p><p class="wallet-status wallet-working" id="ecashWaitStatus" role="status" aria-live="polite">Cancelling your withdrawal. This takes a few seconds…</p><p class="wallet-status wallet-custody">The note stops working once this is done. If a wallet has already collected it, the withdrawal stays as it is.</p>`);
   socket.emit('ecash-cashout-cancel', { tableId: myTableId, sessionToken: mySessionToken, requestId });
-  setTimeout(() => {
+  startEcashWait(requestId, 'Cancelling your withdrawal. This takes a few seconds…', () => {
     if (ecashCancel !== requestId) return;
     ecashCancel = null;
     if (walletView === 'ecash-cancel-pending') { showToast('Still cancelling. Your account will show the result shortly; nothing is lost.', 'info'); backToAccountFromEcashCashout(); }
-  }, 60000);
+  });
 }
 async function copyEcashNote() {
   if (!ecashShownNote?.note) return;
@@ -3218,7 +3237,7 @@ async function confirmEcashCashout() {
   // drops with nothing else on screen looks like lost money. This view is its
   // own, so a balance update does not redraw the account over it.
   walletView = 'ecash-cashout-pending';
-  showWalletModal('Withdrawing ecash', `<p class="wallet-amount">Withdrawing<br><b class="wallet-balance">${fmtAccount(amount)}</b></p><p class="wallet-status wallet-working" role="status" aria-live="polite">Preparing your ecash. This takes a few seconds…</p><p class="wallet-status wallet-custody">This amount has left your balance and is being turned into ecash for your wallet. It will appear here as soon as it is ready. If you close this window, you will find it under Ecash withdrawals in your account.</p>`);
+  showWalletModal('Withdrawing ecash', `<p class="wallet-amount">Withdrawing<br><b class="wallet-balance">${fmtAccount(amount)}</b></p><p class="wallet-status wallet-working" id="ecashWaitStatus" role="status" aria-live="polite">Preparing your ecash. This takes a few seconds…</p><p class="wallet-status wallet-custody">This amount has left your balance and is being turned into ecash for your wallet. It will appear here as soon as it is ready. If you close this window, you will find it under Ecash withdrawals in your account.</p>`);
   try {
     const funds = await fetchWalletState();
     if (funds.error) throw new Error(funds.error);
@@ -3234,11 +3253,11 @@ async function confirmEcashCashout() {
     socket.emit('ecash-cashout-request', { tableId: myTableId, sessionToken: token, amount, requestId });
     // If no answer comes (a dropped connection), go back to the account: the
     // withdrawal finishes on the server either way and the note waits there.
-    setTimeout(() => {
+    startEcashWait(requestId, 'Preparing your ecash. This takes a few seconds…', () => {
       if (!ecashCashoutWaiting() || ecashWithdrawal?.requestId !== requestId) return;
       showToast('Your ecash is still being prepared. It will appear under Ecash withdrawals in your account; nothing is lost.', 'info');
       backToAccountFromEcashCashout();
-    }, 60000);
+    });
   } catch (error) {
     showToast(error.message || 'Withdrawal canceled');
     if (ecashCashoutWaiting()) backToAccountFromEcashCashout();

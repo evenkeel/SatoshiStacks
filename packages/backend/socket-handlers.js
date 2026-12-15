@@ -892,6 +892,10 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
     }
 
     // What is this note worth? Asked as a note is pasted, before Deposit is pressed.
+    // Ecash payments go through the house wallet one at a time. Tell a waiting
+    // player how many are in front (0: theirs has started).
+    const ecashPlace = (requestId) => (ahead) => socket.emit('ecash-queue', { requestId, ahead });
+
     socket.on('ecash-note-check', async ({ tableId, sessionToken, token, checkId }) => {
       const id = typeof checkId === 'string' ? checkId.slice(0, 64) : null;
       try {
@@ -905,7 +909,7 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
       try {
         const ready = ecashRequest('ecash-deposit-request', { tableId, sessionToken });
         if (!ready) return;
-        const result = await ready.ecash.requestDeposit({ userId: ready.userId, token, requestId });
+        const result = await ready.ecash.requestDeposit({ userId: ready.userId, token, requestId, onQueue: ecashPlace(requestId) });
         socket.emit('ecash-deposit-result', result);
       } catch (error) { socket.emit('ecash-deposit-error', { requestId: typeof requestId === 'string' ? requestId.slice(0, 64) : null, message: error.message }); }
     });
@@ -914,7 +918,7 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
       try {
         const ready = ecashRequest('ecash-cashout-request', { tableId, sessionToken });
         if (!ready) return;
-        const result = await ready.ecash.requestWithdrawal({ userId: ready.userId, amount, requestId });
+        const result = await ready.ecash.requestWithdrawal({ userId: ready.userId, amount, requestId, onQueue: ecashPlace(requestId) });
         socket.emit('ecash-cashout-result', result);
       } catch (error) { socket.emit('ecash-cashout-error', { requestId: typeof requestId === 'string' ? requestId.slice(0, 64) : null, message: error.message }); }
     });
@@ -925,7 +929,7 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
       try {
         const ready = ecashRequest('ecash-cashout-cancel', { tableId, sessionToken });
         if (!ready) return;
-        const result = await ready.ecash.cancelWithdrawal({ userId: ready.userId, requestId });
+        const result = await ready.ecash.cancelWithdrawal({ userId: ready.userId, requestId, onQueue: ecashPlace(requestId) });
         socket.emit('ecash-cancel-result', result);
       } catch (error) { socket.emit('ecash-cancel-error', { requestId: id, message: error.message }); }
     });
