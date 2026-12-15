@@ -192,8 +192,17 @@ fn lock(dir: &Path) -> Result<fs::File, Failure> {
     WalletStore::lock_wallet_dir(dir).map_err(wallet_err)
 }
 
-/// Open the house wallet and check, against the mint itself, that it is the
-/// federation the caller expects. `create` makes a new wallet when none exists.
+/// Open the house wallet for the federation the caller expects. `create` makes a
+/// new wallet when none exists.
+///
+/// Joining a federation costs three rounds of requests to the guardians, so it is
+/// done once: by `init` (every time it runs, which also refreshes the guardians'
+/// addresses) or the first time a wallet meets this federation. After that the
+/// wallet's own record is used. Nothing is lost by that: every send, receive and
+/// balance check goes through the library's sync, which checks the network and the
+/// federation id against a quorum of guardians before it does anything else. The
+/// returned info is therefore as fresh as the last such sync, which `balance`
+/// (run by the site on every maintenance pass) keeps recent.
 async fn open(c: &Ctx, create: bool) -> Result<(Wallet, FederationInfo, bool), Failure> {
     let exists = c.dir.join(WALLET_STATE_FILE).exists();
     let pass = passphrase_for(&c.dir)?;
@@ -206,10 +215,14 @@ async fn open(c: &Ctx, create: bool) -> Result<(Wallet, FederationInfo, bool), F
     } else {
         return fail("WALLET", "there is no house ecash wallet yet; run init first");
     };
-    let info = wallet
-        .join_federation(std::slice::from_ref(&c.mint), Some(HOUSE_BALANCE_CAP))
-        .await
-        .map_err(wallet_err)?;
+    let known = wallet.data().federations.get(&hex::encode(c.fed)).map(|rec| rec.info.clone());
+    let info = match known {
+        Some(info) if !create => info,
+        _ => wallet
+            .join_federation(std::slice::from_ref(&c.mint), Some(HOUSE_BALANCE_CAP))
+            .await
+            .map_err(wallet_err)?,
+    };
     if info.federation_id != c.fed {
         return fail(
             "FEDERATION_MISMATCH",
@@ -614,7 +627,10 @@ async fn cmd_checkstate(flags: &HashMap<String, String>) -> Result<Value, Failur
 async fn cmd_balance(flags: &HashMap<String, String>) -> Result<Value, Failure> {
     let c = ctx(flags)?;
     let _lock = lock(&c.dir)?;
-    let (mut wallet, info, _) = open(&c, false).await?;
+    let (mut wallet, _, _) = open(&c, false).await?;
+    // A fresh, quorum-checked look at the federation: its status and swap fee are
+    // reported below, and it is what the next send's status check will read.
+    let info = wallet.sync_federation(&c.fed).await.map_err(wallet_err)?;
     wallet.sync_note_states(&c.fed).await.map_err(wallet_err)?;
     let fed_hex = hex::encode(c.fed);
     let b = wallet.balances().into_iter().find(|b| b.federation_id == fed_hex);

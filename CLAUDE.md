@@ -10,7 +10,7 @@ A live (currently closed for construction) real-money Scruple poker site with a 
 - Backend: Express 4, Socket.IO 4, better-sqlite3, nostr-tools, helmet
 - Frontend: vanilla JS + CSS, no build step (`packages/frontend/js/*.js`)
 - Rust helper: `tools/scruple-teller` (pinned `scruple` crate v0.0.6), called from `services/scruple-teller.js`
-- **New** Rust helper: `tools/scruple-ecash-teller` (pinned `scruple-mint@0bd405c`, fetched from GitHub by cargo)
+- **New** Rust helper: `tools/scruple-ecash-teller` (pinned `scruple-mint@86a77e0`, fetched from GitHub by cargo)
 - **eCash network: TESTNET only.** Mint `https://testmint.scruple.money`, federation `b5786e95336b32259468f7fd2ccf0dfed3619d51896bffcddd17a5f4f0028d5f`
 - Tests: `npm test` (`node --test`, in-memory SQLite, 486 passing as of `a2f7afc`)
 - Deploys: see `deployment/` and the DEPLOYMENT-*.md logs (release folders, PM2, backups, rollback)

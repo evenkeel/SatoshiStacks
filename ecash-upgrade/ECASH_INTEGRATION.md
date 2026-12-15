@@ -43,15 +43,20 @@ A working subset of SIP-0002 v1.1, limited to the parts this site uses. The full
 
 ## The mint
 - `https://testmint.scruple.money` (testnet, 3-of-4). `federation_id` `b5786e95…028d5f`.
-- Crates: `scruple-cash-core`, `scruple-cash-zk`, `scruple-cash-wallet` from `scruple-money/scruple-mint` @ `0bd405cc27a56313e527601139dc657e5e3037b2`.
+- Crates: `scruple-cash-core`, `scruple-cash-zk`, `scruple-cash-wallet` from `scruple-money/scruple-mint` @ `86a77e06c14fd56a0dd5534fb59bd5c41125ce6f`.
 - Working example: this repo's own `tools/scruple-ecash-teller` (`src/main.rs`), with the live tests behind `ECASH_LIVE_TEST=1`. A player's test wallet: `node scripts/run-testnet-ecash.cjs wallet ...`.
 
-## Measured latency (measured 2026-12-13, not the spec)
+## Measured latency (measured 2026-12-15 at `86a77e0` on an Apple M4, not the spec)
 | Step | Time |
 |---|---|
-| STARK proving, native (server) | **~1.7–2.5 s** |
+| STARK proving, native | **~0.65 s** withdrawal (1 in, 2 out), **~0.35 s** deposit (1 in, 1 out). Was ~1.7–2.5 s before `86a77e0` |
+| Whole withdrawal / deposit through the helper | **~3 s / ~2 s**, peaking near 370 MB / 190 MB |
+| Sync before each operation (info, root, note state from a quorum) | 0.6–1.0 s |
+| `POST /v1/swap` | 0.3–1.75 s, varies run to run |
+| Subtree fetch after the swap | 0.2–0.7 s |
 | STARK proving, browser WASM | 13–14 s (so: never in the browser) |
-| Mint verification + BFT | small by comparison |
+
+The helper joins the federation once (`init`) and not on every call: joining again each time cost about 2.5 s per operation. If the mint ever changes its guardians' addresses, run `init` again.
 
 Show a spinner of about 3 s on ecash deposits and withdrawals. It's acceptable at the cashier and is the reason bets never touch the mint.
 

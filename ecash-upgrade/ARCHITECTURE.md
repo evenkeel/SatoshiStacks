@@ -27,13 +27,13 @@ Add **ecash as a way to deposit into and withdraw from the existing account.** N
 | Goal | How |
 |---|---|
 | **Free** | The mint charges **1 grain per swap** (`swap_fee_grains: 1`). **The house pays it**, so the player is credited or paid the full amount. Compare: on-chain withdrawals charge a 1,000-grain fee plus network fee. |
-| **Fast** | One swap each way. Proving takes ~2 s on the server (measured 2026-12-13). There are no blocks to wait for, against ~10 minutes for an on-chain withdrawal. |
+| **Fast** | One swap each way, about 2–3 s end to end (measured 2026-12-15; proving is under a second of it). There are no blocks to wait for, against ~10 minutes for an on-chain withdrawal. |
 | **Final** | A deposit is final once the mint accepts the swap. There's no 0-conf double-spend risk, unlike instant on-chain deposits. |
 | **Private** | No on-chain addresses or transactions. The mint can't see amounts or link the note to the player, and nothing shows on the chain. *Honest limit:* the site still knows which account deposited or withdrew how much, as with any account-based site. |
 
 ## 4. How it works
 
-Everything ecash runs **on the server**, through one new Rust helper, `tools/scruple-ecash-teller`. It uses the `scruple-mint` crates pinned at `0bd405c` and fetched from GitHub by cargo. Node calls it the same way it calls the existing `scruple-teller`.
+Everything ecash runs **on the server**, through one new Rust helper, `tools/scruple-ecash-teller`. It uses the `scruple-mint` crates pinned at `86a77e0` and fetched from GitHub by cargo. Node calls it the same way it calls the existing `scruple-teller`.
 
 The browser never talks to the mint. That also sidesteps the mint's missing CORS headers and the 13-second browser proving.
 
@@ -71,7 +71,7 @@ On a definitive failure, release the reservation, the same way a failed on-chain
 | `federation_id` | `b5786e95336b32259468f7fd2ccf0dfed3619d51896bffcddd17a5f4f0028d5f` |
 | Swap fee | 1 grain |
 | Mint/melt minimum | 5,000 grains (on-chain in/out of the mint, which is the player's own wallet's business, not ours) |
-| Proving | ~2 s native (the spec claims 100–250 ms) |
+| Proving | ~0.35–0.65 s native on an M4 since `86a77e0` (was ~2 s; the spec claims 100–250 ms) |
 | Testnet caveats | 1 confirmation, reserves ~100% hot, 100-bit prover security. **Not a basis for mainnet money.** |
 
 ## 7. Build order
@@ -83,6 +83,6 @@ On a definitive failure, release the reservation, the same way a failed on-chain
 5. UI: an "Ecash" tab in Deposit and in Withdraw, plus uncollected notes in the account panel.
 
 ## 8. Before the testnet site goes public
-- Hosting: open question. An earlier note called the Hetzner box too small, but that may have been about another project sharing it. Measured for this site alone on 2026-12-14 (Apple M4): making a withdrawal note takes about 8 s and peaks near 2.3 GB of memory; taking in a deposit takes about 4 s and peaks near 1.2 GB. One ecash operation runs at a time. Check the server's real plan and try it there before deciding.
+- Hosting: open question, but memory is no longer the obstacle. Measured for this site alone on 2026-12-15 (Apple M4, `scruple-mint@86a77e0`): making a withdrawal note takes about 3 s and peaks near 370 MB of memory; taking in a deposit takes about 2 s and peaks near 190 MB. (On the earlier pin these were about 8 s / 2.5 GB and 4 s / 1.2 GB.) Proving is about 0.65 s and 0.35 s of that; the rest is round trips to the mint. One ecash operation runs at a time. Still to do: try it on the server itself.
 - From the Dec 12 deployment notes: no alert channel; backups never leave the server.
 - Wallet backups: `deployment/backup-satoshistacks.sh` now copies the hot wallet file and the house ecash wallet folder in the same nightly run as the database (same time stamp, still encrypted, passphrases not included). The server still runs the old script until the next `harden.sh` or a manual install, and the ecash wallet folder must sit at `/var/lib/satoshistacks/<name>/ecash-wallet` or be listed in `EXTRA_WALLET_PATHS`.
