@@ -10,8 +10,8 @@ description = "SatoshiStacks house ecash helper: swaps players' Scruple ecash no
 # Kept apart from tools/scruple-teller on purpose: that helper holds the on-chain
 # hot wallet and must not pull in the ecash crates.
 [dependencies]
-scruple-cash-core   = { git = "https://github.com/scruple-money/scruple-mint", rev = "bf7a8e2260dc2cd7ca65b5508dcdb09112cac19d" }
-scruple-cash-wallet = { git = "https://github.com/scruple-money/scruple-mint", rev = "bf7a8e2260dc2cd7ca65b5508dcdb09112cac19d" }
+scruple-cash-core   = { git = "https://github.com/scruple-money/scruple-mint", rev = "0bd405cc27a56313e527601139dc657e5e3037b2" }
+scruple-cash-wallet = { git = "https://github.com/scruple-money/scruple-mint", rev = "0bd405cc27a56313e527601139dc657e5e3037b2" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 hex = "0.4"
 blake3 = { version = "1.5", features = ["pure"] }

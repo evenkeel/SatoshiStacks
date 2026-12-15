@@ -33,7 +33,7 @@ Add **ecash as a way to deposit into and withdraw from the existing account.** N
 
 ## 4. How it works
 
-Everything ecash runs **on the server**, through one new Rust helper, `tools/scruple-ecash-teller`. It uses the `scruple-mint` crates pinned at `bf7a8e2` and fetched from GitHub by cargo. Node calls it the same way it calls the existing `scruple-teller`.
+Everything ecash runs **on the server**, through one new Rust helper, `tools/scruple-ecash-teller`. It uses the `scruple-mint` crates pinned at `0bd405c` and fetched from GitHub by cargo. Node calls it the same way it calls the existing `scruple-teller`.
 
 The browser never talks to the mint. That also sidesteps the mint's missing CORS headers and the 13-second browser proving.
 

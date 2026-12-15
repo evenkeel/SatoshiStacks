@@ -42,7 +42,7 @@ if (process.argv[2] === 'wallet') {
   if (!fs.existsSync(TOOL)) {
     console.error('The player test wallet is not built. Build it with the rustup toolchain (from the project folder):\n'
       + '  T=~/.rustup/toolchains/stable-aarch64-apple-darwin/bin && RUSTC=$T/rustc $T/cargo install --locked \\\n'
-      + '    --git https://github.com/scruple-money/scruple-mint --rev bf7a8e2260dc2cd7ca65b5508dcdb09112cac19d \\\n'
+      + '    --git https://github.com/scruple-money/scruple-mint --rev 0bd405cc27a56313e527601139dc657e5e3037b2 \\\n'
       + '    scruple-cash-wallet --bin scruple-cash --root .testnet/player-tool');
     process.exit(1);
   }
