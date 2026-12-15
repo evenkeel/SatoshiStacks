@@ -2,6 +2,11 @@
 
 **How the production site is deployed and maintained.**
 
+The site runs on Scruple; day-to-day money operations are in
+[scruple-runbook.md](scruple-runbook.md). Each release is recorded in
+[logs/](logs/), newest last. Since 2026-12-13 the site has been closed behind
+the "under construction" screen (the switch is on the admin page).
+
 ---
 
 ## Current Setup
@@ -27,7 +32,7 @@
 | `satoshistacks.com/silo1000`        | The earlier Scruple table; redirects to `/silo1m` (since 2026-12-13) |
 | `satoshistacks.com/station100`      | Original table, play money while the site runs on Scruple |
 | `satoshistacks.com/admin`           | Operator dashboard (admin token) |
-| any other path                     | Coming Soon landing page (file unchanged) |
+| any other path                     | Redirects to the home table. The old Coming Soon page (`/opt/coming-soon.html`) is kept on disk but no longer served |
 | `satoshistacks.com/api/*`          | Backend API                     |
 | `satoshistacks.com/socket.io/*`    | WebSocket connections           |
 | `satoshistacks.com/health`         | Health check endpoint           |
@@ -35,6 +40,11 @@
 ---
 
 ## Fresh Deployment (from scratch)
+
+These steps bring up a bare play-money server, as first done in early 2026.
+The live site has since moved to release folders, its own app user and a
+Scruple node: see "Deploy Code Updates" below, `harden.sh` and the Scruple
+runbook before relying on any step here.
 
 ### 1. Provision VPS
 
@@ -138,9 +148,8 @@ disabled real money, deposits, and withdrawals. Verify health and the actual
 public HTML/assets before saving PM2 and updating the manifest. Roll back to
 the prior release if startup or verification fails.
 
-The original funded database stays separate from the demo database. See the
-[November 16 deployment record](../DEPLOYMENT-2026-11-16.md) for the current
-release and rollback locations.
+The original funded database stays separate from the live one. See the newest
+record in [logs/](logs/) for the current release and rollback locations.
 
 ### View Logs
 
@@ -163,13 +172,6 @@ systemctl restart nginx          # Restart Nginx
 pm2 status                       # App status
 systemctl status nginx           # Nginx status
 curl http://localhost:3001/health # Health check
-```
-
-### Update Coming Soon Page
-
-```bash
-# Edit /opt/coming-soon.html on VPS
-# No restart needed — Nginx serves it directly
 ```
 
 ---
