@@ -156,3 +156,23 @@ about the 9,599,989 grains in the house ecash wallet.
   nightly backup script, which does not copy the wallet files.
 - The mint and wallet code are unaudited upstream; the house ecash wallet now
   holds 9.6 million grains.
+
+## Nineteenth release: `b17d849` (friends only), 12:59 UTC
+
+- **What it adds.** A third setting for the owner's switch, "Friends only": the
+  bare site address shows the construction screen, the table addresses work
+  for whoever has the link. It is not a lock; `/silo1m` is a known address.
+- **Nginx.** `location = /` is now proxied to the app (it used to redirect to
+  `/silo1m` itself), and every other outside address redirects to `/`.
+  `nginx-live.conf` is the new copy. `/root/scruple-go-live.sh` was replaced;
+  the old one is kept as `scruple-go-live.sh.before-friends`.
+- **Prepared and tested on the server:** 568 tests, 565 pass, 3 skipped, 0 fail.
+  The first run of the go-live script stopped before changing anything because
+  the release folder had no `RELEASE_SHA` file; it was added and the run repeated.
+- **Backup:** `/var/backups/satoshistacks/release-20261222T125910Z`.
+- **Checked a minute later:** `/health` 200; `/` and `/silo1m` both show the
+  construction screen (the site was left fully closed, mode `closed`);
+  an unknown address redirects to `/`; wallet 10,499,988, owed 10,411,112,
+  spare 88,876; books difference 0; breaker clear; PM2 online, 0 restarts.
+- **Not done:** the Friends only setting has not been switched on; that is the
+  owner's button on the admin page.
