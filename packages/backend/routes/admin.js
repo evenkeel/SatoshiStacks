@@ -434,6 +434,9 @@ router.get('/accounts/:userId', (req, res) => {
 /**
  * GET /api/admin/site — is the site open, or behind the construction screen?
  * POST /api/admin/site { closed: true|false } — the owner's switch.
+ * POST /api/admin/site { mode: 'open'|'friends'|'closed' } — the same switch
+ * with the setting in between: construction screen at the front door, the
+ * table addresses working for whoever has the link.
  * Closing is refused while anyone is seated: their chips are at the table.
  */
 const seatedPlayers = () => {
@@ -442,16 +445,19 @@ const seatedPlayers = () => {
   return seated;
 };
 router.get('/site', (req, res) => {
-  res.json({ success: true, closed: siteStatus.isClosed(), since: siteStatus.since(), seatedPlayers: seatedPlayers() });
+  res.json({ success: true, closed: siteStatus.isClosed(), mode: siteStatus.mode(), since: siteStatus.since(), seatedPlayers: seatedPlayers() });
 });
 router.post('/site', (req, res) => {
   try {
-    const closed = req.body?.closed;
-    if (typeof closed !== 'boolean') return res.status(400).json({ success: false, error: 'closed must be true or false' });
+    const asked = req.body?.mode;
+    if (asked !== undefined && !siteStatus.MODES.includes(asked)) return res.status(400).json({ success: false, error: 'mode must be open, friends or closed' });
+    if (asked === undefined && typeof req.body?.closed !== 'boolean') return res.status(400).json({ success: false, error: 'closed must be true or false' });
+    const mode = asked ?? (req.body.closed ? 'closed' : 'open');
+    const closed = mode === 'closed';
     if (closed && seatedPlayers() > 0) return res.status(409).json({ success: false, error: 'Players are seated. Close the site once the table is empty.' });
-    const changed = siteStatus.setClosed(closed);
-    if (changed) console.warn(`[Admin] The site was ${closed ? 'CLOSED for construction' : 'REOPENED'} by the operator`);
-    res.json({ success: true, closed: siteStatus.isClosed(), since: siteStatus.since(), changed });
+    const changed = siteStatus.setMode(mode);
+    if (changed) console.warn(`[Admin] The site was ${closed ? 'CLOSED for construction' : mode === 'friends' ? 'set to FRIENDS ONLY (front door closed, table addresses open)' : 'REOPENED'} by the operator`);
+    res.json({ success: true, closed: siteStatus.isClosed(), mode: siteStatus.mode(), since: siteStatus.since(), changed });
   } catch (error) {
     console.error('[API] Error changing site status:', error);
     res.status(500).json({ success: false, error: error.message });

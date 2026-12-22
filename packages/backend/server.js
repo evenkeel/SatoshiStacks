@@ -144,6 +144,13 @@ const frontendDir = path.join(__dirname, '../../packages/frontend');
 const constructionPage = fs.readFileSync(path.join(frontendDir, 'under-construction.html'), 'utf8');
 const pageAddresses = new Set(['/', '/index.html',
   ...Object.values(config.TABLE_CONFIGS).map(t => t.route), ...Object.values(config.RETIRED_TABLES).map(t => t.route)]);
+// "Friends" setting: only the front door keeps the screen; the table addresses
+// below work for whoever has been given the link.
+app.get(['/', '/index.html'], (req, res, next) => {
+  if (!siteStatus.frontDoorClosed()) return next();
+  res.set('Cache-Control', 'no-store');
+  res.type('html').send(constructionPage);
+});
 app.get([...pageAddresses], (req, res, next) => {
   if (!siteStatus.isClosed()) return next();
   res.set('Cache-Control', 'no-store');
@@ -155,7 +162,7 @@ siteStatus.onChange(() => io.emit('server-version', { version: siteStatus.pageVe
 // The construction screen asks this now and then, and leaves when the site is open again.
 app.get('/api/site-status', (req, res) => {
   res.set('Cache-Control', 'no-store');
-  res.json({ open: !siteStatus.isClosed() });
+  res.json({ open: !siteStatus.isClosed(), frontDoorOpen: !siteStatus.frontDoorClosed() });
 });
 // On the Scruple site the front door is the Scruple table.
 if (config.SCRUPLE_ENABLED) {

@@ -53,7 +53,7 @@ test('only the admin can flip the switch, and not while anyone is seated', async
   assert.equal((await admin('GET', undefined, null)).status, 401);
   assert.equal((await admin('POST', { closed: true }, 'wrong-token')).status, 401);
   assert.equal(siteStatus.isClosed(), false);
-  assert.deepEqual((await admin('GET')).data, { success: true, closed: false, since: siteStatus.since(), seatedPlayers: 0 });
+  assert.deepEqual((await admin('GET')).data, { success: true, closed: false, mode: 'open', since: siteStatus.since(), seatedPlayers: 0 });
   assert.equal((await admin('POST', { closed: 'yes' })).status, 400);
   assert.equal((await admin('POST', {})).status, 400);
   // Someone is at the table: their chips are there, so the site stays open.
@@ -79,12 +79,51 @@ test('while closed every page address shows the construction screen and nobody c
   const guard = server.indexOf('app.get([...pageAddresses]');
   assert.ok(guard > 0 && guard < server.indexOf('app.use(express.static(frontendDir));') && guard < server.indexOf('TABLE_ROUTES.forEach(route =>'));
   assert.match(server.slice(guard, guard + 260), /if \(!siteStatus\.isClosed\(\)\) return next\(\);\s+res\.set\('Cache-Control', 'no-store'\);\s+res\.type\('html'\)\.send\(constructionPage\);/);
-  assert.match(server, /app\.get\('\/api\/site-status', \(req, res\) => \{\s+res\.set\('Cache-Control', 'no-store'\);\s+res\.json\(\{ open: !siteStatus\.isClosed\(\) \}\);/);
+  assert.match(server, /app\.get\('\/api\/site-status', \(req, res\) => \{\s+res\.set\('Cache-Control', 'no-store'\);\s+res\.json\(\{ open: !siteStatus\.isClosed\(\), frontDoorOpen: !siteStatus\.frontDoorClosed\(\) \}\);/);
   assert.match(server, /siteStatus\.onChange\(\(\) => io\.emit\('server-version', \{ version: siteStatus\.pageVersion\(config\.RELEASE_VERSION\) \}\)\);/);
   const sockets = fs.readFileSync(require.resolve('./socket-handlers.js'), 'utf8');
   assert.match(sockets, /socket\.emit\('server-version', \{ version: siteStatus\.pageVersion\(config\.RELEASE_VERSION\) \}\);/);
   assert.match(sockets, /if \(siteStatus\.isClosed\(\) && playEvents\.has\(event\)\) \{\s+socket\.emit\('error', \{ message: siteStatus\.CLOSED_MESSAGE \}\);\s+return;/);
   for (const event of ['join-table', 'buyin-request', 'rebuy', 'action', 'join-waitlist']) assert.ok(sockets.includes(`'${event}'`) && /const playEvents = new Set\(\[[^\]]*\]\)/.test(sockets.replace(/\n/g, ' ')), event);
+});
+
+test('friends only: the front door keeps the screen, the table addresses work, and it survives a restart', async () => {
+  assert.equal(siteStatus.mode(), 'open');
+  assert.equal(siteStatus.frontDoorClosed(), false);
+  const set = await admin('POST', { mode: 'friends' });
+  assert.deepEqual([set.status, set.data.closed, set.data.mode, set.data.changed], [200, false, 'friends', true]);
+  assert.equal(siteStatus.isClosed(), false, 'play is allowed');
+  assert.equal(siteStatus.frontDoorClosed(), true, 'the bare address shows the screen');
+  assert.equal(siteStatus.pageVersion('abc123'), 'abc123', 'a table page that is open stays open');
+  assert.equal(db.db.prepare("SELECT value FROM site_state WHERE key='closed'").get().value, 'friends');
+  assert.equal((await admin('GET')).data.mode, 'friends');
+  assert.equal((await admin('POST', { mode: 'friends' })).data.changed, false);
+  assert.equal((await admin('POST', { mode: 'party' })).status, 400);
+  assert.equal(siteStatus.mode(), 'friends');
+  // Friends may be seated when it is set; closing still waits for an empty table.
+  games.set('silo1m', { players: [null, { userId: 'alice', stack: 500000 }, null] });
+  assert.equal((await admin('POST', { mode: 'closed' })).status, 409);
+  assert.equal((await admin('POST', { closed: true })).status, 409);
+  assert.equal(siteStatus.mode(), 'friends');
+  games.set('silo1m', { players: [null, null, null] });
+  assert.equal((await admin('POST', { mode: 'closed' })).data.mode, 'closed');
+  assert.deepEqual([siteStatus.isClosed(), siteStatus.frontDoorClosed()], [true, true]);
+  assert.equal((await admin('POST', { mode: 'friends' })).data.mode, 'friends');
+  assert.equal((await admin('POST', { closed: false })).data.mode, 'open', 'the plain switch still opens everything');
+  assert.deepEqual([siteStatus.isClosed(), siteStatus.frontDoorClosed()], [false, false]);
+  assert.throws(() => siteStatus.setMode('party'), /Unknown site setting/);
+  // The server: the front door is guarded on its own, ahead of the redirect to the table.
+  const server = fs.readFileSync(require.resolve('./server.js'), 'utf8');
+  const door = server.indexOf("app.get(['/', '/index.html'], (req, res, next) => {");
+  assert.ok(door > 0 && door < server.indexOf("res.redirect(302, config.TABLE_CONFIGS[config.DEFAULT_TABLE].route)") && door < server.indexOf('app.use(express.static(frontendDir));'));
+  assert.match(server.slice(door, door + 240), /if \(!siteStatus\.frontDoorClosed\(\)\) return next\(\);\s+res\.set\('Cache-Control', 'no-store'\);\s+res\.type\('html'\)\.send\(constructionPage\);/);
+  // Nginx must hand the bare address to the app, or everyone is sent past the screen.
+  const goLive = fs.readFileSync(path.join(__dirname, '..', '..', 'deployment', 'scruple-go-live.sh'), 'utf8');
+  assert.match(goLive, /home page block was not handed to the app/);
+  assert.match(goLive, /"return 302 \/;"/);
+  const admin2 = fs.readFileSync(path.join(__dirname, 'admin-dashboard.js'), 'utf8');
+  assert.match(admin2, /data-action="site-friends"/);
+  assert.match(admin2, /else if \(action === 'site-friends'\) setSiteClosed\(false, true\);/);
 });
 
 test('the construction screen says what is happening, in files the site is allowed to load', () => {
@@ -99,7 +138,7 @@ test('the construction screen says what is happening, in files the site is allow
   assert.match(page, /<meta name="robots" content="noindex">/);
   assert.match(page, /<title>Under construction – Satoshi Stacks<\/title>/);
   // The content policy allows scripts from the site only: nothing inline, no handlers.
-  assert.deepEqual(page.match(/<script[^>]*>/g), ['<script src="/js/under-construction.js?v=1" defer>']);
+  assert.deepEqual(page.match(/<script[^>]*>/g), ['<script src="/js/under-construction.js?v=2" defer>']);
   assert.doesNotMatch(page, /\son[a-z]+=|javascript:/i);
   assert.doesNotMatch(page, /https?:\/\//, 'nothing is loaded from another site');
   for (const file of page.match(/(?:src|href)="\/[^"?]+|url\('\/[^'?]+/g).map(m => m.replace(/^.*["'(]\//, ''))) {
@@ -107,7 +146,7 @@ test('the construction screen says what is happening, in files the site is allow
   }
   const script = fs.readFileSync(path.join(frontend, 'js', 'under-construction.js'), 'utf8');
   assert.match(script, /fetch\('\/api\/site-status', \{ cache: 'no-store' \}\)/);
-  assert.match(script, /\.open === true\) window\.location\.replace\('\/'\)/);
+  assert.match(script, /status\.open === true && \(!frontDoor \|\| status\.frontDoorOpen === true\)\) window\.location\.replace\(window\.location\.pathname\)/);
   // The admin page carries the switch.
   const admin = fs.readFileSync(path.join(__dirname, 'admin-dashboard.js'), 'utf8');
   assert.match(admin, /data-action="site-open"/); assert.match(admin, /data-action="site-close"/);

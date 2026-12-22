@@ -516,18 +516,23 @@
       try {
         const s = await adminFetch('/api/admin/site').then(r => r.json());
         if (s.success === false) throw new Error(s.error);
+        const friendsButton = '<button class="btn btn-unban" data-action="site-friends" style="margin-left:10px">Friends only</button>';
         el.innerHTML = s.closed
-          ? `<div class="money-banner warn">🚧 The site is CLOSED: visitors see the "under construction" screen and nobody can sit down${s.since ? ` (since ${esc(new Date(s.since).toLocaleString())})` : ''}. <button class="btn btn-unban" data-action="site-open" style="margin-left:10px">Reopen the site</button></div>`
-          : `<div class="money-banner good">The site is open. <button class="btn btn-ban" data-action="site-close" style="margin-left:10px">Close for construction</button></div>`;
+          ? `<div class="money-banner warn">🚧 The site is CLOSED: visitors see the "under construction" screen and nobody can sit down${s.since ? ` (since ${esc(new Date(s.since).toLocaleString())})` : ''}. ${friendsButton}<button class="btn btn-unban" data-action="site-open" style="margin-left:10px">Reopen the site</button></div>`
+          : s.mode === 'friends'
+          ? `<div class="money-banner warn">🚧 FRIENDS ONLY: the front page shows "under construction", and the table works for anyone who has its link (${esc(location.origin)}/silo1m). The link is not a lock: anyone who knows it can play. <button class="btn btn-ban" data-action="site-close" style="margin-left:10px">Close for construction</button><button class="btn btn-unban" data-action="site-open" style="margin-left:10px">Open to everyone</button></div>`
+          : `<div class="money-banner good">The site is open. <button class="btn btn-ban" data-action="site-close" style="margin-left:10px">Close for construction</button>${friendsButton}</div>`;
       } catch (error) {
         el.innerHTML = `<div class="money-banner bad">Could not read whether the site is open: ${esc(error.message)}</div>`;
       }
     }
-    async function setSiteClosed(closed) {
-      if (!confirm(closed
+    async function setSiteClosed(closed, friends = false) {
+      if (!confirm(friends
+        ? 'Friends only?\n\nThe front page keeps the "under construction" screen. The table works, with real grains, for anyone who has its link.'
+        : closed
         ? 'Close the site?\n\nEvery visitor will see the "under construction" screen and nobody will be able to sit down until you reopen it.'
         : 'Reopen the site?\n\nThe table and the cashier become available to everyone again.')) return;
-      const res = await adminFetch('/api/admin/site', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ closed }) });
+      const res = await adminFetch('/api/admin/site', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(friends ? { mode: 'friends' } : { closed }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.success === false) alert(data.error || 'Could not change it.');
       loadSite();
@@ -696,6 +701,7 @@
       else if (action === 'owner-hide-note') document.getElementById('ownerResult').innerHTML = '';
       else if (action === 'site-close') setSiteClosed(true);
       else if (action === 'site-open') setSiteClosed(false);
+      else if (action === 'site-friends') setSiteClosed(false, true);
       else if (action === 'search-accounts') searchAccounts();
       else if (action === 'view-account') { e.preventDefault(); viewAccount(btn.dataset.userid); }
     });
