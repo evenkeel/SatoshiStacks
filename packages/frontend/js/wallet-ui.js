@@ -68,6 +68,9 @@
       + `<p class="wallet-status wallet-custody">A note can be used once. Once it is deposited here, the copy in your wallet is spent.</p>`;
     return `${body}<button class="login-back-btn" data-action="refresh-cashout">Back to account</button></div>`;
   }
+  // Where a player with a question about their money can reach a person.
+  const HELP_LINE = '<p class="wallet-status wallet-help">Questions about your account? Email <a href="mailto:support@satoshistacks.com">support@satoshistacks.com</a> or message <a href="https://njump.me/npub1w5mza8rfd2wfpu2pjlfcucf6kck4z6n0eduj7mk4mqe47jfvjnlszjt3tg" target="_blank" rel="noopener noreferrer">Hootie on Nostr</a>.</p>';
+
   // Withdraw: an amount in, a note out.
   // The mint keeps a small fee from the wallet that imports a note. The house puts
   // that fee inside the note, so the player's wallet receives the full amount.
@@ -75,23 +78,27 @@
   function ecashWithdrawHTML(state) {
     const e = state.ecash || {};
     const available = Number(state.availableSats) || 0, min = Number(e.minWithdrawalGrains) || 0;
-    const max = Math.min(available, Number(e.maxWithdrawalGrains) || available);
+    // What the site can pay as ecash right now may be less than the balance.
+    const payable = Number.isSafeInteger(e.payableGrains) ? e.payableGrains : available;
+    const max = Math.min(available, Number(e.maxWithdrawalGrains) || available, payable);
     if (!e.withdrawalsEnabled) return `<button class="wallet-btn secondary" disabled>Withdraw as ecash</button>${state.lightningStatus !== 'ready' ? '' : '<p class="wallet-status" role="status">Ecash withdrawals are paused right now. Your balance stays recorded.</p>'}`;
     if (available <= 0) return '<p class="wallet-status">No funds are available to withdraw.</p>';
     if (available < min) return `<p class="wallet-status">The smallest ecash withdrawal is ${gr(min)}.</p>`;
-    return `<div class="wallet-amount">Withdraw as ecash</div><p class="wallet-status">You get an ecash note to import into your Scruple ecash wallet. It is ready in a few seconds${e.coversCollectFee ? ', and there is no fee: the note also covers what the mint charges your wallet to import it, so you receive the full amount' : mintFee(e) ? `. The mint keeps a fee of ${gr(mintFee(e))} when your wallet imports the note; the site charges nothing` : ' and there is no fee'}. Only your available account balance can be withdrawn.</p>
+    if (payable < min) return '<p class="wallet-status" role="status">The site cannot pay ecash withdrawals right now. Your balance stays recorded; please try again later.</p>';
+    return `<div class="wallet-amount">Withdraw as ecash</div><p class="wallet-status">You get an ecash note to import into your Scruple ecash wallet. It is ready in a few seconds${e.coversCollectFee ? ', and there is no fee: the note also covers what the mint charges your wallet to import it, so you receive the full amount' : mintFee(e) ? `. The mint charges a ${gr(mintFee(e))} processing fee` : ' and there is no fee'}. Only your available account balance can be withdrawn.${payable < available ? ` The site can pay up to ${gr(payable)} as ecash right now.` : ''}</p>
         <label for="ecashWithdrawalAmount">Amount in grains</label><input id="ecashWithdrawalAmount" class="wallet-invoice-input wallet-grains-input" type="number" min="${min}" max="${max}" step="1" value="${max}">
         <p class="wallet-status">Smallest withdrawal: ${gr(min)}. The note stays listed in your account until your wallet has collected it, so closing this window never loses it. Until then you can cancel it and the amount returns to your balance.</p>
         <button class="wallet-btn" data-action="confirm-ecash-cashout">Withdraw as ecash</button>`;
   }
   // The player's withdrawal notes: the uncollected ones can be opened again.
-  const noteLabels = { preparing: 'Being prepared', ready: 'Ready to collect', collected: 'Collected', failed: 'Returned to your balance', cancelling: 'Being cancelled', cancelled: 'Cancelled: returned to your balance' };
+  const noteLabels = { waiting: 'Waiting: the site is short of ecash right now', preparing: 'Being prepared', ready: 'Ready to collect', collected: 'Collected', failed: 'Returned to your balance', cancelling: 'Being cancelled', cancelled: 'Cancelled: returned to your balance' };
   function ecashNotesHTML(ecash) {
     const notes = ecash?.notes || [];
     if (!notes.length) return '';
     return `<h2 class="wallet-history-title">Ecash withdrawals</h2><ul class="wallet-history wallet-ecash-notes">${notes.map(n =>
       `<li><span>${gr(n.amountGrains)}<br><small>${esc(noteLabels[n.status] || 'Checking status')}</small></span><span>${n.status === 'ready' && n.note
-        ? `<button type="button" class="wallet-btn secondary wallet-btn-small" data-action="show-ecash-note" data-request="${esc(n.requestId)}">Show note</button> <button type="button" class="wallet-btn secondary wallet-btn-small" data-action="cancel-ecash-note" data-request="${esc(n.requestId)}">Cancel</button>` : ''}</span></li>`).join('')}</ul>`;
+        ? `<button type="button" class="wallet-btn secondary wallet-btn-small" data-action="show-ecash-note" data-request="${esc(n.requestId)}">Show note</button> <button type="button" class="wallet-btn secondary wallet-btn-small" data-action="cancel-ecash-note" data-request="${esc(n.requestId)}">Cancel</button>`
+        : n.status === 'waiting' ? `<button type="button" class="wallet-btn secondary wallet-btn-small" data-action="cancel-ecash-note" data-request="${esc(n.requestId)}">Cancel</button>` : ''}</span></li>`).join('')}</ul>`;
   }
   // One withdrawal note, to copy or scan into a wallet.
   // What the waiting screen says while an ecash payment is in line on the server:
@@ -103,7 +110,7 @@
   }
   function ecashNoteHTML(note, network, ecash) {
     return `<div class="wallet-wide wallet-wide-deposit wallet-wide-note"><section class="wallet-col"><p class="wallet-amount">Your ecash note<br><b class="wallet-balance">${gr(note.amountGrains)}</b></p>`
-      + `<p class="wallet-status">Import this note into your Scruple ecash wallet: copy it, or scan the QR code with the wallet.${Number(note.collectFeeGrains) > 0 ? ` The note holds ${gr(Number(note.collectFeeGrains))} extra to pay the mint's import fee, so your wallet receives the full ${gr(note.amountGrains)}.` : mintFee(ecash) ? ` The mint keeps a fee of ${gr(mintFee(ecash))} when your wallet imports it.` : ''}${testnetNote(network)}</p></section>`
+      + `<p class="wallet-status">Import this note into your Scruple ecash wallet: copy it, or scan the QR code with the wallet.${Number(note.collectFeeGrains) > 0 ? ` The note holds ${gr(Number(note.collectFeeGrains))} extra to pay the mint's import fee, so your wallet receives the full ${gr(note.amountGrains)}.` : mintFee(ecash) ? ` The mint charges a ${gr(mintFee(ecash))} processing fee.` : ''}${testnetNote(network)}</p></section>`
       + `<section class="wallet-col wallet-col-qr"><div class="wallet-qr" id="ecashNoteQR"></div>`
       + `<p class="wallet-address wallet-note-text" id="ecashNoteText">${esc(note.note)}</p>`
       + `<button class="wallet-btn" data-action="copy-ecash-note">Copy note</button></section>`
@@ -138,7 +145,7 @@
     // Ecash, where the site offers it. `chain` is false when ecash is the only rail.
     const e = state.ecash || null;
     const chain = !e || s.onchain !== false;
-    const ecashOut = e ? (e.notes || []).filter(n => n.status === 'ready' || n.status === 'preparing').reduce((sum, n) => sum + (Number(n.amountGrains) || 0), 0) : 0;
+    const ecashOut = e ? (e.notes || []).filter(n => n.status === 'ready' || n.status === 'preparing' || n.status === 'waiting').reduce((sum, n) => sum + (Number(n.amountGrains) || 0), 0) : 0;
     const history = (state.payments || []).slice(0,5);
     const pending = (state.payments || []).filter(p => ['reserved','in_flight','failed'].includes(p.status));
     const reserved = state.pendingWithdrawalSats ?? pending.reduce((sum,p)=>sum+p.amount_sats,0);
@@ -188,6 +195,7 @@
     if (state.transfers?.length) activity += `<h2 class="wallet-history-title">Account activity</h2><ul class="wallet-history">${state.transfers.map(t => `<li><span>${esc(transferNames[t.kind] || t.kind)}</span><span>${gr(t.amount_sats)}</span></li>`).join('')}</ul>`;
     if (!state.transfers?.length && !history.length && !(s.incoming || []).length && !(e?.notes || []).length) activity += '<p class="wallet-status">No account activity yet.</p>';
     activity += '<p class="wallet-status wallet-custody"><s class="brand-old">Satoshi</s><span class="brand-new">Scruple</span>Stacks holds this Scruple for you. Keep access to your Nostr signing key; it controls access to this account.</p>';
+    activity += HELP_LINE;
     activity += '<button class="login-back-btn" data-action="refresh-cashout">Refresh balance</button>';
     // Side by side on a wide screen, one after another on a phone.
     return `<div class="wallet-wide"><section class="wallet-col" aria-label="Your account">${body}</section>${withdraw ? `<section class="wallet-col" aria-label="Withdraw">${withdraw}</section>` : ''}<section class="wallet-col" aria-label="Activity">${activity}</section></div>`;

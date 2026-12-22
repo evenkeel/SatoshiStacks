@@ -106,7 +106,7 @@ test('a player deposits a note, sees the balance, withdraws a note and sees it c
     // Withdraw: the note comes back to its owner only.
     const withdrawn = await request(a, 'ecash-cashout-request', { ...mine, amount: 25000, requestId: 'cashout-request-1' }, 'ecash-cashout-result');
     assert.deepEqual([withdrawn.kind, withdrawn.status, withdrawn.amountGrains, withdrawn.requestId], ['ecash', 'ready', 25000, 'cashout-request-1']);
-    assert.equal(mint.noteOf(withdrawn.note).amount, 25001, 'the amount plus the mint\'s collecting fee');
+    assert.equal(mint.noteOf(withdrawn.note).amount, 25000, 'exactly the amount: the mint keeps its fee when the wallet imports it');
     assert.equal(db.getAccountBalance(alice), 35000);
     const repeat = await request(a, 'ecash-cashout-request', { ...mine, amount: 25000, requestId: 'cashout-request-1' }, 'ecash-cashout-result');
     assert.equal(repeat.note, withdrawn.note, 'a repeated request returns the same note');

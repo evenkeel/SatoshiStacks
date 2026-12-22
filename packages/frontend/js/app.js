@@ -1381,6 +1381,7 @@ function setupCommonSocketHandlers() {
     requestWalletState();
     if (result.status === 'ready' && result.note) { showEcashNote(result); return; }
     if (result.status === 'failed') showToast('The withdrawal could not be made. The amount is back in your account.');
+    else if (result.status === 'waiting') showToast('The site is short of ecash right now, so your note is waiting. It is listed under Ecash withdrawals in your account, where you can cancel it.', 'info');
     else showToast('Your ecash note is being prepared. It will appear under Ecash withdrawals in your account shortly.', 'info');
     if (ecashCashoutWaiting()) backToAccountFromEcashCashout();
   });

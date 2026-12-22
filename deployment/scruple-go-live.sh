@@ -16,6 +16,11 @@
 # Ecash: when the house ecash wallet exists (create-scruple-ecash-wallet.sh),
 # the release is started with ecash on, against the mint named below.
 #
+# Settings: lines of KEY=value in /root/satoshistacks-settings.env replace the
+# same keys in the release's .env (or are added). It is how a setting is turned
+# on or changed for a release, for example ALERT_NOSTR_NPUB or
+# SCRUPLE_ONCHAIN_ENABLED=false. The file stays in place for later releases.
+#
 # RESET_BREAKER=1 /root/scruple-go-live.sh <sha> also resets the circuit breaker
 # once the new release answers. Only for a breaker whose cause the operator has
 # already fixed and that the running release cannot see fixed (the house ecash
@@ -139,6 +144,17 @@ if [ "$ECASH" -eq 1 ] && ! grep -q '^SCRUPLE_ECASH_ENABLED=' "$ENVFILE"; then
     printf 'SCRUPLE_ECASH_NOTE_KEY=%s\n' "$(cat "$ECASH_KEYFILE")"
   } >> "$ENVFILE"
 fi
+SETTINGS=/root/satoshistacks-settings.env
+if [ -f "$SETTINGS" ]; then
+  while IFS= read -r line; do
+    case "$line" in ''|'#'*) continue;; esac
+    key=${line%%=*}
+    printf '%s' "$key" | grep -Eq '^[A-Z][A-Z0-9_]*$' || fail "bad line in $SETTINGS: $key"
+    sed -i "/^$key=/d" "$ENVFILE"
+    printf '%s\n' "$line" >> "$ENVFILE"
+    say "setting $key from $SETTINGS"
+  done < "$SETTINGS"
+fi
 chown root:"$APP_USER" "$ENVFILE"; chmod 640 "$ENVFILE"
 
 python3 - "$BACKUP/rollback.config.json" "$BACKUP/new.config.json" "$REL" "$RUNTIME" <<'PY'
@@ -208,7 +224,7 @@ curl -fsS -m 10 http://127.0.0.1:3001/api/tables | grep -q "\"id\":\"$TABLE_ROUT
 pm2 save >/dev/null
 say "new release is up: $HEALTH"
 
-# ---- 5. Nginx: send the home page to the table, and serve the table's page -----
+# ---- 5. Nginx: hand the home page to the app, and serve the table's page --------
 python3 - "$NGINX_SITE" "$TABLE_ROUTE" <<'PY'
 import sys
 import re
@@ -231,9 +247,16 @@ if "try_files /coming-soon.html" in text:
     block = re.search(r"    location / \{\n.*?\n    \}\n", text, re.S)
     assert block and "coming-soon.html" in block.group(0), "landing page block not found"
     text = text.replace(block.group(0), f"    # Anything else goes to the table as well. The old landing page file\n    # (/opt/coming-soon.html) is kept on disk but is no longer served.\n    location / {{\n        return 302 /{route};\n    }}\n")
-# Redirects that still point at an earlier Scruple table follow it to this one.
-# The old table's own address is then just another address outside the app.
-text = re.sub(r"return 302 /silo[a-z0-9]+;", f"return 302 /{route};", text)
+# The home page is the app's to answer: it sends visitors on to the table, or
+# shows the construction screen while the owner has the front door closed
+# (closed, or "friends only"). Nginx used to redirect it to the table itself,
+# which would let everyone past the screen.
+front = re.search(r"    location = / \{\n        return 302 /[a-z0-9]+;\n    \}\n", text)
+if front:
+    text = text.replace(front.group(0), "    location = / {\n        limit_req zone=general burst=50 nodelay;\n        proxy_pass http://localhost:3001;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n    }\n")
+assert "    location = / {\n        limit_req zone=general burst=50 nodelay;\n        proxy_pass http://localhost:3001;" in text, "home page block was not handed to the app"
+# Every other address outside the app goes to the home page, for the same reason.
+text = re.sub(r"return 302 /silo[a-z0-9]+;", "return 302 /;", text)
 open(path, "w").write(text)
 PY
 if ! nginx -t >/dev/null 2>&1; then

@@ -55,6 +55,11 @@ test('no viewer is ever sent a card they are not entitled to see', t => {
         if (!sent) return;
         const p = g.players[i];
         if (sent.userId === viewer || open.has(p.userId)) return assert.deepEqual(sent.holeCards, p.holeCards);
+        // A hand that was tabled at this hand's showdown stays face up until the
+        // next hand is dealt, even if the other shown hand's player has since
+        // left the table (which leaves one live hand, so `open` is empty). Those
+        // two cards are already public; nothing new is revealed.
+        if (p.holeCards.length === 2 && p.holeCards.every(c => tabled.has(c)) && sent.holeCards.every(c => c !== '??')) return assert.deepEqual(sent.holeCards, p.holeCards);
         assert.ok(sent.holeCards.every(c => c === '??'), `seat ${i} must be face down for ${viewer}`);
         assert.ok(sent.hand == null, 'a face-down hand has no visible strength');
       });
@@ -111,8 +116,10 @@ test('no viewer is ever sent a card they are not entitled to see', t => {
   }
 
   seat();
-  for (let spins = 0; stats.hands < HANDS; spins++) {
-    assert.ok(spins < HANDS * 400, 'driver stalled');
+  // A mucked hand is rare (about one run in sixty of 400 hands sees none), and the
+  // run must cover one: it plays on, up to three times as long, until it has.
+  for (let spins = 0; stats.hands < HANDS || (stats.mucks === 0 && stats.hands < HANDS * 3); spins++) {
+    assert.ok(spins < HANDS * 1200, 'driver stalled');
     if (g.handInProgress) { playHand(); continue; }
     seat();
     inspect();

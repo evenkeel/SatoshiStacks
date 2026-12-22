@@ -38,6 +38,11 @@ const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const DEFINITIVE_DEPOSIT_FAILURES = new Set(['ALREADY_SPENT', 'BAD_TOKEN', 'WRONG_FEDERATION', 'LOCKED_NOTE', 'BAD_REQUEST', 'MINT_REJECTED']);
 // Refused before anything was sent, for a reason that cannot change.
 const DEFINITIVE_SEND_FAILURES = new Set(['BAD_REQUEST']);
+// How a try at making a withdrawal note can end with nothing sent and nothing
+// left to settle: the helper settles every earlier try first, and only then
+// finds the house wallet short or the mint closed. A withdrawal whose LAST try
+// ended this way is only reserved, so its player may cancel it.
+const NOTHING_SENT = new Set(['INSUFFICIENT_FUNDS', 'MINT_MIGRATING']);
 const MAX_NOTE_LENGTH = 8192;
 const CHECKSTATE_BATCH = 500;
 
@@ -331,8 +336,10 @@ function createScrupleEcashPayments(deps) {
     const e = noteRow(id);
     if (!e) return null;
     const cancelling = e.state === 'UNCLAIMED' && !!e.cancel_requested_at;
+    // Waiting: reserved, and the last try ended before anything was sent (see NOTHING_SENT).
+    const waiting = e.state === 'RESERVED' && NOTHING_SENT.has(e.last_error);
     const status = cancelling ? 'cancelling' : e.state === 'UNCLAIMED' ? 'ready' : e.state === 'COLLECTED' ? 'collected'
-      : e.state === 'FAILED' ? (e.last_error === 'cancelled' ? 'cancelled' : 'failed') : 'preparing';
+      : e.state === 'FAILED' ? (e.last_error === 'cancelled' ? 'cancelled' : 'failed') : waiting ? 'waiting' : 'preparing';
     let note = null;
     // A note being cancelled is no longer shown: the house is taking it back.
     if (withNote && e.state === 'UNCLAIMED' && !cancelling && e.note_enc) {
@@ -368,6 +375,14 @@ function createScrupleEcashPayments(deps) {
     if (amount < E().minWithdrawalGrains) throw new Error(`The smallest ecash withdrawal is ${E().minWithdrawalGrains} grains`);
     if (E().maxWithdrawalGrains && amount > E().maxWithdrawalGrains) throw new Error(`The largest ecash withdrawal is ${E().maxWithdrawalGrains} grains`);
     if (amount > db.getAccountBalance(userId)) throw new Error('Amount exceeds available account balance');
+    // The site only makes a note it can pay for now. Part of what backs a balance
+    // may be on-chain, and that part cannot leave as ecash.
+    const payable = payableGrains();
+    if (payable !== null && amount > payable) {
+      throw new Error(payable >= E().minWithdrawalGrains
+        ? `The site can pay up to ${payable} grains as ecash right now. Withdraw that much, or less, and the rest another way or later.`
+        : 'The site cannot pay ecash withdrawals right now. Your balance stays recorded; please try again later.');
+    }
     // The same rule as on-chain withdrawals: money from a payment that has not
     // confirmed yet can be played with, but it does not leave the site.
     if (sql.prepare('SELECT 1 FROM xsl_instant_credits WHERE user_id=?').get(userId)) {
@@ -428,20 +443,13 @@ function createScrupleEcashPayments(deps) {
     if (row.status !== 'reserved' || e.state !== 'RESERVED') return; // REVIEW waits for the operator
     if (!withdrawalsEnabled()) return; // nothing new is sent while payments are paused
 
-    // The player's wallet pays the mint's swap fee when it imports the note. The
-    // house covers that too: the note is made that much bigger, so the wallet
-    // ends up with exactly what left the account. The extra is written down
-    // before the mint is asked, so a retry always asks for the same note.
+    // The note is for exactly what left the account. The mint keeps its swap fee
+    // from the player's wallet when the note is imported, and the page says so.
+    // (For a while the house made the note that much bigger; a withdrawal that
+    // was already given an extra keeps it, so a retry asks for the same note.)
     let collectFee = e.collect_fee;
     if (collectFee === null) {
-      if (!Number.isSafeInteger(house.swapFeeGrains)) {
-        try { await readHouse(); } catch (_) { /* handled just below */ }
-      }
-      if (!Number.isSafeInteger(house.swapFeeGrains) || house.swapFeeGrains < 0) {
-        alertOnce(`fee:${id}`, `Ecash withdrawal ${id} is waiting: the mint's swap fee is not known yet. It goes out on its own once the house ecash wallet has been read.`);
-        return; // stays reserved
-      }
-      collectFee = house.swapFeeGrains;
+      collectFee = 0;
       sql.prepare('UPDATE xsl_ecash_withdrawals SET collect_fee=? WHERE ledger_id=? AND collect_fee IS NULL').run(collectFee, id);
     }
     const noteAmount = e.amount + collectFee;
@@ -655,6 +663,17 @@ function createScrupleEcashPayments(deps) {
     return publicHouseWithdrawal(row.id, { withNote: true });
   }
 
+  // The largest ecash withdrawal the house ecash wallet could pay right now:
+  // what it holds, less what waiting withdrawals will take, less the two swap
+  // fees a note costs. Unknown (null) until the wallet has been read.
+  function payableGrains() {
+    const fee = house.swapFeeGrains;
+    if (house.balance === null || !Number.isSafeInteger(fee)) return null;
+    const spoken = sql.prepare("SELECT COALESCE(SUM(amount + COALESCE(collect_fee, ?) + ?),0) AS t FROM xsl_ecash_withdrawals WHERE state='RESERVED'").get(fee, fee).t
+      + sql.prepare("SELECT COALESCE(SUM(amount + collect_fee + ?),0) AS t FROM xsl_house_ecash_withdrawals WHERE state='RESERVED'").get(fee).t;
+    return Math.max(0, house.balance - spoken - 2 * fee);
+  }
+
   // ---- cancelling an uncollected note ------------------------------------------
   // The player changed their mind before importing the note. The house holds a
   // copy, so it swaps the note back into its own wallet at the mint, exactly as
@@ -673,6 +692,26 @@ function createScrupleEcashPayments(deps) {
     return exclusive(async () => {
       const COLLECTED = 'This note has already been collected by a wallet, so it cannot be cancelled.';
       const before = noteRow(row.id);
+      // Still waiting for its note, and the last try sent nothing: there is no
+      // note to take back. The reservation is simply released, once.
+      if (before.state === 'RESERVED' && NOTHING_SENT.has(before.last_error)) {
+        const released = sql.transaction(() => {
+          const current = noteRow(row.id);
+          if (current.state !== 'RESERVED' || !NOTHING_SENT.has(current.last_error) || current.note_enc || current.nullifier) return false;
+          if (!db.transitionLedgerStatus(row.id, ['reserved'], 'failed')) return false;
+          const ledger = db.getLedgerById(row.id);
+          db.creditAccount(ledger.user_id, ledger.table_id, 'withdrawal_refunded', ledger.amount_sats);
+          db.updateLedgerStatus(row.id, 'refunded', { settledAt: nowSec() });
+          sql.prepare("UPDATE xsl_ecash_withdrawals SET state='FAILED', last_error='cancelled' WHERE ledger_id=?").run(row.id);
+          return true;
+        })();
+        if (released) {
+          observe(row.id, 'ecash_withdrawal_cancelled');
+          console.log(`[Ecash] Waiting withdrawal cancelled: ${before.amount} grains back to player ${short(before.user_id)}, request ${short(before.request_id)}`);
+          notify(row.id);
+        }
+        return publicWithdrawal(row.id);
+      }
       // The note's key, as deposits know notes: worked out offline, before anything is marked.
       let key = before.cancel_note_key;
       if (!key && before.state === 'UNCLAIMED' && before.note_enc) {
@@ -701,6 +740,16 @@ function createScrupleEcashPayments(deps) {
       if (after.status === 'ready' || after.status === 'collected') throw new Error('This note has already been collected by a wallet, so it cannot be cancelled.');
       return after;
     }, onQueue);
+  }
+
+  // The operator releases a waiting withdrawal for its player (the admin page),
+  // for when the player cannot reach their account. The same rule and the same
+  // code as the player's own cancel: only a withdrawal that sent nothing.
+  async function cancelWaitingWithdrawal(ledgerId) {
+    const e = noteRow(Number(ledgerId));
+    if (!e) throw new Error('That withdrawal was not found');
+    if (!(e.state === 'RESERVED' && NOTHING_SENT.has(e.last_error))) throw new Error('Only a withdrawal that is waiting for ecash can be released this way');
+    return cancelWithdrawal({ userId: e.user_id, requestId: e.request_id });
   }
 
   // Take the note back and re-credit, or find out that it was collected after all.
@@ -796,8 +845,21 @@ function createScrupleEcashPayments(deps) {
         try { await step(); }
         catch (error) { alertOnce(`step:${name}`, `Ecash maintenance (${name}) failed: ${error.message}`); }
       }
+      warnWhenSpareIsLow();
       return report();
     });
+  }
+
+  // An early warning, well before the breaker: the spare (what the site holds
+  // beyond what players are owed) is nearly gone. Every deposit and withdrawal
+  // costs the house a mint fee out of it. Told once, then again every six hours
+  // while it lasts; the breaker itself still decides whether payments stop.
+  function warnWhenSpareIsLow() {
+    const status = base.status();
+    if (!status.ok || !Number.isSafeInteger(status.surplusGrains)) return;
+    if (status.surplusGrains < E().houseReserveGrains) {
+      alertOnce('low-spare', `LOW SPARE: the site holds ${status.walletGrains} grains and players are owed ${status.owedGrains}, leaving only ${status.surplusGrains} spare (the warning level is ${E().houseReserveGrains}). Stock the house ecash wallet before it reaches zero, or payments will pause.`, 6 * 60 * 60 * 1000);
+    }
   }
 
   // Refuse to run against anything but the mint this instance was set up for.
@@ -829,8 +891,10 @@ function createScrupleEcashPayments(deps) {
       depositsEnabled: depositsEnabled(), withdrawalsEnabled: withdrawalsEnabled(),
       // What the mint keeps from the player's wallet when it takes a withdrawal note in.
       swapFeeGrains: Number.isSafeInteger(house.swapFeeGrains) ? house.swapFeeGrains : null,
-      // The house adds that fee to every withdrawal note, so the player receives the full amount.
-      coversCollectFee: true };
+      // The largest ecash withdrawal the site could pay right now (null: not known yet).
+      payableGrains: payableGrains(),
+      // The note is for the amount withdrawn; the mint's fee comes out of it on import.
+      coversCollectFee: false };
   }
   // The operator's view: what the house holds in ecash, what is still out, and what the mint has cost.
   function report() {
@@ -866,7 +930,7 @@ function createScrupleEcashPayments(deps) {
 
   return {
     requestDeposit, previewDeposit, requestWithdrawal, cancelWithdrawal,
-    requestHouseWithdrawal, houseNote, houseAvailable,
+    requestHouseWithdrawal, houseNote, houseAvailable, cancelWaitingWithdrawal,
     maintain, verifyMint,
     walletGrains, owns,
     playerNotes, limits, report,

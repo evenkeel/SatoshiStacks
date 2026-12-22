@@ -129,4 +129,7 @@ body.poker-app .table-waiting h1 { font-size: clamp(19px, 2.2vw, 27px); }
 .table-options-summary { margin: 14px 0 18px; color: #b2c5c0; font-size: 11px; }
 .table-options .setting-row { padding: 12px 0; border-bottom: 1px solid #53697050; font-size: 13px; }
 .table-options-history { display: flex; justify-content: space-between; width: 100%; margin-top: 18px; padding: 12px; background: #d7bc82; border: 0; border-radius: 7px; color: #1a2d36; font-weight: 600; cursor: pointer; }
+.table-options-help { margin-top: 18px; font-size: 12px; line-height: 1.5; }
+.table-options-help a, .wallet-help a { color: inherit; text-decoration: underline; }
+.table-options-help + .table-options-hint { margin-top: 10px; }
 .table-options-hint { margin-top: 18px; color: #a7bbb4; font-size: 10px; line-height: 1.5; }

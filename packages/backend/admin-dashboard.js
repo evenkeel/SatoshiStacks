@@ -464,7 +464,7 @@
               <td class="${d.state === 'DONE' ? '' : 'down'}">${esc(d.state)}${d.last_error ? `<br><small>${esc(d.last_error)}</small>` : ''}</td><td class="mono">${esc(d.note)}…</td></tr>`).join('')}</tbody></table>` : '<div class="empty-state">None yet</div>'}</details>
             <details style="margin-top:8px"><summary>Latest ecash withdrawals</summary>${e.recentWithdrawals.length ? `<table><thead><tr><th>#</th><th>When</th><th>Player</th><th>Amount</th><th>Fee</th><th>State</th><th>Collected</th></tr></thead><tbody>${e.recentWithdrawals.map(w => `<tr>
               <td>${Number(w.id)}</td><td>${esc(when(w.created_at))}</td><td>${who(w.user_id)}</td><td>${amount(w.amount)}</td><td>${w.fee === null ? '' : amount(w.fee)}</td>
-              <td class="${['UNCLAIMED', 'COLLECTED'].includes(w.state) ? '' : 'down'}">${esc(w.state)}${w.last_error ? `<br><small>${esc(w.last_error)}</small>` : ''}</td><td>${esc(when(w.collected_at))}</td></tr>`).join('')}</tbody></table>` : '<div class="empty-state">None yet</div>'}</details>`;
+              <td class="${['UNCLAIMED', 'COLLECTED'].includes(w.state) ? '' : 'down'}">${esc(w.state)}${w.last_error ? `<br><small>${esc(w.last_error)}</small>` : ''}</td><td>${w.state === 'RESERVED' && ['INSUFFICIENT_FUNDS', 'MINT_MIGRATING'].includes(w.last_error) ? `<button class="btn btn-view" data-action="ecash-cancel-waiting" data-id="${Number(w.id)}">Return to player</button>` : esc(when(w.collected_at))}</td></tr>`).join('')}</tbody></table>` : '<div class="empty-state">None yet</div>'}</details>`;
         }
 
         // The owner's own withdrawals of spare house money. Only the numbers and
@@ -516,18 +516,23 @@
       try {
         const s = await adminFetch('/api/admin/site').then(r => r.json());
         if (s.success === false) throw new Error(s.error);
+        const friendsButton = '<button class="btn btn-unban" data-action="site-friends" style="margin-left:10px">Friends only</button>';
         el.innerHTML = s.closed
-          ? `<div class="money-banner warn">🚧 The site is CLOSED: visitors see the "under construction" screen and nobody can sit down${s.since ? ` (since ${esc(new Date(s.since).toLocaleString())})` : ''}. <button class="btn btn-unban" data-action="site-open" style="margin-left:10px">Reopen the site</button></div>`
-          : `<div class="money-banner good">The site is open. <button class="btn btn-ban" data-action="site-close" style="margin-left:10px">Close for construction</button></div>`;
+          ? `<div class="money-banner warn">🚧 The site is CLOSED: visitors see the "under construction" screen and nobody can sit down${s.since ? ` (since ${esc(new Date(s.since).toLocaleString())})` : ''}. ${friendsButton}<button class="btn btn-unban" data-action="site-open" style="margin-left:10px">Reopen the site</button></div>`
+          : s.mode === 'friends'
+          ? `<div class="money-banner warn">🚧 FRIENDS ONLY: the front page shows "under construction", and the table works for anyone who has its link (${esc(location.origin)}/silo1m). The link is not a lock: anyone who knows it can play. <button class="btn btn-ban" data-action="site-close" style="margin-left:10px">Close for construction</button><button class="btn btn-unban" data-action="site-open" style="margin-left:10px">Open to everyone</button></div>`
+          : `<div class="money-banner good">The site is open. <button class="btn btn-ban" data-action="site-close" style="margin-left:10px">Close for construction</button>${friendsButton}</div>`;
       } catch (error) {
         el.innerHTML = `<div class="money-banner bad">Could not read whether the site is open: ${esc(error.message)}</div>`;
       }
     }
-    async function setSiteClosed(closed) {
-      if (!confirm(closed
+    async function setSiteClosed(closed, friends = false) {
+      if (!confirm(friends
+        ? 'Friends only?\n\nThe front page keeps the "under construction" screen. The table works, with real grains, for anyone who has its link.'
+        : closed
         ? 'Close the site?\n\nEvery visitor will see the "under construction" screen and nobody will be able to sit down until you reopen it.'
         : 'Reopen the site?\n\nThe table and the cashier become available to everyone again.')) return;
-      const res = await adminFetch('/api/admin/site', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ closed }) });
+      const res = await adminFetch('/api/admin/site', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(friends ? { mode: 'friends' } : { closed }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.success === false) alert(data.error || 'Could not change it.');
       loadSite();
@@ -584,6 +589,15 @@
       const text = document.getElementById('ownerNoteText');
       if (!text) return;
       try { await navigator.clipboard.writeText(text.value); } catch (_) { text.select(); document.execCommand('copy'); }
+    }
+
+    // A withdrawal waiting for ecash: nothing was sent, so it can be handed back.
+    async function cancelWaitingEcash(id) {
+      if (!confirm('Return this waiting withdrawal to the player\'s account?\n\nNo note was made for it. The full amount goes back to their balance.')) return;
+      const res = await adminFetch('/api/admin/ecash/cancel-waiting', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: Number(id) }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) alert(data.error || 'It could not be returned.');
+      loadMoney();
     }
 
     async function resetBreaker() {
@@ -680,12 +694,14 @@
       else if (action === 'view-hands') viewPlayerHands(btn.dataset.userid);
       else if (action === 'unban-ip') unbanIpFunction(btn.dataset.ip);
       else if (action === 'reset-breaker') resetBreaker();
+      else if (action === 'ecash-cancel-waiting') cancelWaitingEcash(btn.dataset.id);
       else if (action === 'owner-withdraw') ownerWithdraw();
       else if (action === 'owner-show-note') ownerShowNote(btn.dataset.request);
       else if (action === 'owner-copy-note') ownerCopyNote();
       else if (action === 'owner-hide-note') document.getElementById('ownerResult').innerHTML = '';
       else if (action === 'site-close') setSiteClosed(true);
       else if (action === 'site-open') setSiteClosed(false);
+      else if (action === 'site-friends') setSiteClosed(false, true);
       else if (action === 'search-accounts') searchAccounts();
       else if (action === 'view-account') { e.preventDefault(); viewAccount(btn.dataset.userid); }
     });
