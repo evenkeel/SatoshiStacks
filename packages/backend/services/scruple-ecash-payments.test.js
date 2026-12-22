@@ -2,12 +2,12 @@
 
 // The grains ledger is chosen when the database loads, so the switches are set
 // before anything is required. Each test file runs in its own process.
-const FEDERATION = 'b5786e95336b32259468f7fd2ccf0dfed3619d51896bffcddd17a5f4f0028d5f';
+const FEDERATION = '927995125a1100a2e1ee6d56d048632008d18a52911047bec85b2f7ffbf0f9f5';
 Object.assign(process.env, {
   SATOSHISTACKS_DB_PATH: ':memory:',
   SCRUPLE_ENABLED: 'true',
   REALMONEY_ENABLED: 'false',
-  SCRUPLE_NETWORK: 'testnet',
+  SCRUPLE_NETWORK: 'mainnet',
   SCRUPLE_ONCHAIN_ENABLED: 'false',
   SCRUPLE_ECASH_ENABLED: 'true',
   SCRUPLE_ECASH_MINT_URL: 'https://mint.invalid',
@@ -39,7 +39,7 @@ beforeEach(() => {
     DELETE FROM xsl_ledger_entries; DELETE FROM xsl_wallet_credits; DELETE FROM xsl_account_transfers;`);
 });
 
-// The site as the testnet instance runs it: no chain, ecash only. `float` is
+// The site with ecash as its only rail: no chain. `float` is
 // what the operator stocked the house ecash wallet with.
 function setup({ float = 100000, overrides = {}, ecashOverrides = {} } = {}) {
   const config = { ...baseConfig, ...overrides, SCRUPLE: { ...baseConfig.SCRUPLE }, SCRUPLE_ECASH: { ...baseConfig.SCRUPLE_ECASH, ...ecashOverrides } };
@@ -47,7 +47,7 @@ function setup({ float = 100000, overrides = {}, ecashOverrides = {} } = {}) {
   const alerts = [], deposits = [], refunds = [], updates = [];
   let clock = Date.now();
   let ecash = null;
-  const chain = createNoChain({ network: 'testnet' });
+  const chain = createNoChain({ network: 'mainnet' });
   const base = createScruplePayments({
     node: chain.node, teller: chain.teller, db, config, getGame: () => null,
     alert: m => alerts.push(m), now: () => clock,
@@ -230,17 +230,18 @@ test('a note with surrounding spaces or a line break pastes fine', async () => {
 
 // -------------------------------------------------------------- withdrawals
 
-test('an ecash withdrawal reserves the amount and hands back a note for exactly that amount', async () => {
+test('an ecash withdrawal reserves the amount and hands back a note that also covers the collecting fee', async () => {
   const ctx = setup();
   await fund(ctx, 'alice', 80000);
   const houseBefore = ctx.mint.house;
   const requestId = rid();
   const reserved = [];
   const result = await ctx.ecash.requestWithdrawal({ userId: 'alice', amount: 30000, requestId, onReserved: s => reserved.push(s) });
-  assert.deepEqual([result.kind, result.status, result.amountGrains], ['ecash', 'ready', 30000]);
-  assert.equal(ctx.mint.noteOf(result.note).amount, 30000, 'the note is worth the full amount');
-  assert.equal(balance('alice'), 50000);
-  assert.equal(ctx.mint.house, houseBefore - 30001, 'the house paid the mint fee');
+  assert.deepEqual([result.kind, result.status, result.amountGrains, result.collectFeeGrains], ['ecash', 'ready', 30000, 1]);
+  assert.equal(ctx.mint.noteOf(result.note).amount, 30001, 'the note holds the amount plus what the mint charges the wallet that imports it');
+  assert.equal(ctx.mint.noteOf(result.note).amount - ctx.mint.fee, 30000, 'so the player\'s wallet ends up with the full amount');
+  assert.equal(balance('alice'), 50000, 'only the amount left the account');
+  assert.equal(ctx.mint.house, houseBefore - 30002, 'the house paid both mint fees: making the note and collecting it');
   assert.deepEqual([reserved.length, reserved[0].status, reserved[0].note], [1, 'preparing', null]);
   assert.equal(ledgerOf(requestId).status, 'in_flight');
   assert.equal(noteRow(requestId).state, 'UNCLAIMED');
@@ -298,7 +299,7 @@ test('once the player imports the note it is marked collected and our copy is de
   const listed = ctx.ecash.playerNotes('alice');
   assert.deepEqual([listed[0].status, listed[0].note], ['collected', null]);
   assert.equal(ctx.updates.at(-1).status, 'collected');
-  assert.equal(ctx.ecash.report().swapFeesPaidGrains, 2, 'one grain for the deposit, one for the withdrawal');
+  assert.equal(ctx.ecash.report().swapFeesPaidGrains, 3, 'one grain for the deposit, one for making the note, one inside it for collecting');
 });
 
 test('mint down on a withdrawal: the amount stays reserved, is never refunded, and goes out later', async () => {
@@ -318,7 +319,7 @@ test('mint down on a withdrawal: the amount stays reserved, is never refunded, a
   await ctx.pass();
   assert.equal(noteRow(requestId).state, 'UNCLAIMED');
   const again = await ctx.ecash.requestWithdrawal({ userId: 'alice', amount: 30000, requestId });
-  assert.equal(ctx.mint.noteOf(again.note).amount, 30000);
+  assert.equal(ctx.mint.noteOf(again.note).amount, 30001);
   assert.equal(ctx.mint.calls.filter(c => c === 'send').length >= 2, true);
   assert.equal([...ctx.mint.sends.values()].length, 1, 'one note was made');
 });
@@ -331,12 +332,12 @@ test('a lost reply on a withdrawal: the retry gets the same note and the house p
   ctx.mint.loseNextReply = true; // the note is made; the answer never arrives
   const result = await ctx.ecash.requestWithdrawal({ userId: 'alice', amount: 30000, requestId });
   assert.equal(result.status, 'preparing');
-  assert.equal(ctx.mint.house, houseBefore - 30001);
+  assert.equal(ctx.mint.house, houseBefore - 30002);
   await ctx.pass();
   const listed = ctx.ecash.playerNotes('alice')[0];
   assert.equal(listed.status, 'ready');
-  assert.equal(ctx.mint.noteOf(listed.note).amount, 30000);
-  assert.equal(ctx.mint.house, houseBefore - 30001, 'paid once');
+  assert.equal(ctx.mint.noteOf(listed.note).amount, 30001);
+  assert.equal(ctx.mint.house, houseBefore - 30002, 'paid once');
   assert.equal(ctx.mint.sends.size, 1);
   assert.equal((await ctx.pass()).ok, true);
 });
@@ -362,7 +363,7 @@ test('a note lost after the swap is held for the operator and never refunded aut
 test('a withdrawal refused before anything is sent is refunded in full', async () => {
   const ctx = setup();
   await fund(ctx, 'alice', 80000);
-  ctx.mint.fee = 5000; // the mint raised its fee above the amount: the helper refuses outright
+  ctx.mint.refuseNextSend = true; // the helper refuses outright: nothing was sent
   const requestId = rid();
   const result = await ctx.ecash.requestWithdrawal({ userId: 'alice', amount: 2000, requestId });
   assert.equal(result.status, 'failed');
@@ -406,12 +407,35 @@ test('depositing a note we handed out works, and that withdrawal then counts as 
   await fund(ctx, 'alice', 80000);
   const requestId = rid();
   const { note } = await ctx.ecash.requestWithdrawal({ userId: 'alice', amount: 30000, requestId });
-  await ctx.ecash.requestDeposit({ userId: 'bob', token: note, requestId: rid() });
-  assert.equal(balance('bob'), 30000);
+  assert.equal(ctx.mint.noteOf(note).amount, 30001);
+  assert.equal((await ctx.ecash.previewDeposit({ token: note })).amountGrains, 30000, 'shown as what it will credit');
+  const houseBefore = ctx.mint.house;
+  const deposited = await ctx.ecash.requestDeposit({ userId: 'bob', token: note, requestId: rid() });
+  assert.equal(deposited.amountGrains, 30000);
+  assert.equal(balance('bob'), 30000, 'the collecting fee inside the note goes back to the house, not to bob');
+  assert.equal(ctx.mint.house, houseBefore + 30000);
   const status = await ctx.pass();
   assert.equal(noteRow(requestId).state, 'COLLECTED');
   assert.equal(status.ok, true);
   assert.equal(status.owedGrains, 80000);
+  assert.equal(ctx.base.booksReport().differenceSats, 0);
+  assert.equal(ctx.ecash.report().swapFeesPaidGrains, 3, 'alice\'s deposit, making the note, taking it back in');
+});
+
+test('the collecting fee is fixed before the mint is asked, so a retry asks for the same note', async () => {
+  const ctx = setup();
+  await fund(ctx, 'alice', 80000);
+  await ctx.pass();
+  const requestId = rid();
+  ctx.mint.down = true;
+  await ctx.ecash.requestWithdrawal({ userId: 'alice', amount: 30000, requestId });
+  assert.deepEqual([noteRow(requestId).state, noteRow(requestId).collect_fee], ['RESERVED', 1], 'written down before the send');
+  ctx.mint.down = false;
+  ctx.mint.fee = 3; // the mint changes its fee before the retry
+  await ctx.pass();
+  const listed = ctx.ecash.playerNotes('alice')[0];
+  assert.deepEqual([listed.status, listed.collectFeeGrains], ['ready', 1]);
+  assert.equal(ctx.mint.noteOf(listed.note).amount, 30001);
 });
 
 // ------------------------------------------------------- books and switches
@@ -479,11 +503,11 @@ test('a migrating mint pauses new deposits and withdrawals', async () => {
 test('start-up refuses a mint on another network, another federation, a migrating one or an unsafe quorum', async () => {
   const ctx = setup();
   assert.equal((await ctx.ecash.verifyMint()).federationId, FEDERATION);
-  ctx.mint.network = 'mainnet';
-  await assert.rejects(ctx.ecash.verifyMint(), /the mint is on mainnet, this instance on testnet/);
   ctx.mint.network = 'testnet';
+  await assert.rejects(ctx.ecash.verifyMint(), /the mint is on testnet, this instance on mainnet/);
+  ctx.mint.network = 'mainnet';
   ctx.mint.federationId = 'c'.repeat(64);
-  await assert.rejects(ctx.ecash.verifyMint(), /expected b5786e95/);
+  await assert.rejects(ctx.ecash.verifyMint(), /expected 92799512/);
   ctx.mint.federationId = FEDERATION;
   ctx.mint.status = 'MIGRATING';
   await assert.rejects(ctx.ecash.verifyMint(), /status is MIGRATING/);
@@ -494,11 +518,6 @@ test('start-up refuses a mint on another network, another federation, a migratin
   ctx.mint.api.info = info;
   ctx.mint.down = true;
   await assert.rejects(ctx.ecash.verifyMint());
-  // A mainnet instance can never pass, whatever the mint says.
-  const mainnet = setup();
-  mainnet.config.SCRUPLE.network = 'mainnet';
-  mainnet.mint.network = 'mainnet';
-  await assert.rejects(mainnet.ecash.verifyMint(), /ecash is testnet only/);
 });
 
 test('the wallet view shows the ecash limits and the player\'s uncollected notes', async () => {
@@ -526,8 +545,8 @@ test('the operator report adds up', async () => {
   const r = ctx.ecash.report();
   assert.deepEqual([r.deposits.count, r.deposits.grains, r.withdrawals.count, r.withdrawals.grains], [2, 100000, 2, 40000]);
   assert.deepEqual([r.uncollected.count, r.uncollected.grains], [1, 10000]);
-  assert.equal(r.swapFeesPaidGrains, 4);
-  assert.equal(r.houseGrains, 1000 + 100000 - 40000 - 4);
+  assert.equal(r.swapFeesPaidGrains, 6, 'two deposits, two notes made, two collecting fees inside them');
+  assert.equal(r.houseGrains, 1000 + 100000 - 40000 - 6);
   assert.equal(r.walletGrains, r.houseGrains + 10000);
   assert.equal(r.mintStatus, 'ACTIVE');
 });
@@ -545,7 +564,7 @@ test('an uncollected withdrawal can be cancelled: the note stops working and the
   assert.equal(balance('alice'), 80000, 'the full amount is back');
   assert.equal(ledgerOf(requestId).status, 'refunded');
   assert.deepEqual([noteRow(requestId).state, noteRow(requestId).last_error, noteRow(requestId).note_enc], ['FAILED', 'cancelled', null]);
-  assert.equal(ctx.mint.house, houseBefore + 29999, 'the house took the note back, less the mint fee');
+  assert.equal(ctx.mint.house, houseBefore + 30000, 'the house took the note back (30,001), less the mint fee');
   assert.equal(ctx.refunds.length, 0, 'a cancel is not announced as a failed payment');
   await assert.rejects(ctx.ecash.requestDeposit({ userId: 'bob', token: note, requestId: rid() }), /cancelled/, 'the cancelled note is worthless');
   await assert.rejects(ctx.ecash.requestDeposit({ userId: 'alice', token: note, requestId: rid() }), /cancelled/, 'to its owner as well');
@@ -611,7 +630,7 @@ test('a lost reply while cancelling: never marked collected, refunded once by th
   assert.deepEqual([noteRow(requestId).state, noteRow(requestId).last_error], ['FAILED', 'cancelled']);
   assert.equal(ledgerOf(requestId).status, 'refunded');
   assert.equal(balance('alice'), 80000);
-  assert.equal(ctx.mint.house, houseBefore + 29999, 'taken back once');
+  assert.equal(ctx.mint.house, houseBefore + 30000, 'taken back once');
   await ctx.pass();
   assert.equal(balance('alice'), 80000);
   assert.equal(ctx.refunds.length, 0, 'a cancel is not announced as a failed payment');

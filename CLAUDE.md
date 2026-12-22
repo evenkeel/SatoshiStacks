@@ -10,8 +10,8 @@ A live (currently closed for construction) real-money Scruple poker site with a 
 - Backend: Express 4, Socket.IO 4, better-sqlite3, nostr-tools, helmet
 - Frontend: vanilla JS + CSS, no build step (`packages/frontend/js/*.js`)
 - Rust helper: `tools/scruple-teller` (pinned `scruple` crate v0.0.6), called from `services/scruple-teller.js`
-- **New** Rust helper: `tools/scruple-ecash-teller` (pinned `scruple-mint@86a77e0`, fetched from GitHub by cargo)
-- **eCash network: TESTNET only.** Mint `https://testmint.scruple.money`, federation `b5786e95336b32259468f7fd2ccf0dfed3619d51896bffcddd17a5f4f0028d5f`
+- **New** Rust helper: `tools/scruple-ecash-teller` (pinned `scruple-mint@e5d110f`, fetched from GitHub by cargo)
+- **eCash network: MAINNET, real grains** (owner's decision, 2026-12-21; the testnet phase is over). Mint `https://scruple.grownostr.org` (4-of-5 guardians), federation `927995125a1100a2e1ee6d56d048632008d18a52911047bec85b2f7ffbf0f9f5`
 - Tests: `npm test` (`node --test`, in-memory SQLite, 486 passing as of `a2f7afc`)
 - Deploys: see `deployment/` and the DEPLOYMENT-*.md logs (release folders, PM2, backups, rollback)
 
@@ -34,11 +34,11 @@ A live (currently closed for construction) real-money Scruple poker site with a 
 7. **Feature flag:** everything sits behind `SCRUPLE_ECASH_ENABLED` (default false). With it off, behaviour and tests are byte-for-byte unchanged.
 8. **Never log secrets:** note secrets, full `scashA` strings, seeds, passphrases. Log a short hash only.
 9. **Crypto in Rust, orchestration in Node.** eCash operations are subcommands of the separate `scruple-ecash-teller` binary that return JSON. Don't add the ecash crates to `scruple-teller`.
-12. **Testnet ecash never touches mainnet.** eCash runs only on an instance with `SCRUPLE_NETWORK=testnet`, its own DB and wallet. Refuse to start if the instance network or federation_id doesn't match the mint's `/v1/info`.
-13. **Never print or commit wallet files or seeds** (`.testnet/` holds this project's own test wallets).
+12. **The mint must be the one configured.** Refuse to start if the instance network or federation_id doesn't match the mint's `/v1/info`. The upstream mint code is unaudited: keep the house ecash float small.
+13. **Never print or commit wallet files or seeds** (`.ecash-local/` holds this project's own local wallets, with real grains; `.testnet/` is the retired testnet copy).
 14. **This project stands alone.** Don't read from, build in, copy from or depend on any other project folder on this machine (Hashboards included). Everything it needs is in this repo or fetched from upstream by the pinned build. Sharing a Scruple node or the mint with another project over the network is fine; sharing files, wallets, databases or build output is not.
 10. **Keep the existing test count green.** Add tests; don't loosen any.
 11. **Don't deploy, push, or change the live server** without the owner's explicit OK. Follow the existing release and backup procedure when he does.
 
 ## Current phase
-Local testnet instance: `scruple-ecash-teller`, then deposit, then withdraw. See ecash-upgrade/ARCHITECTURE.md §7.
+The code runs on the real mint. A local copy (`node scripts/run-local-ecash.cjs`, ecash only, kept in `.ecash-local/`) is for trying deposits and withdrawals with small amounts. Next: the owner's own test with real grains, then the live server (ecash-upgrade/ARCHITECTURE.md §8).

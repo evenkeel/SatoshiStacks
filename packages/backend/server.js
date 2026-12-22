@@ -506,7 +506,7 @@ if (config.SCRUPLE_ENABLED) {
       alert: (m) => { alerts.send(m); },
     });
     adminRoutes.setEcash(ecashPayments);
-    // Start-up guard: testnet ecash must never touch another network's accounts.
+    // Start-up guard: ecash from another network or another mint must never be credited here.
     // The mint itself is asked what it is, and the server does not start taking
     // connections unless its network and federation are the ones configured.
     mayStart = ecashPayments.verifyMint().then((info) => {

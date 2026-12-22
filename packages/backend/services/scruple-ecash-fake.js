@@ -10,7 +10,7 @@ const crypto = require('crypto');
 
 const fail = (code, message = code) => Object.assign(new Error(message), { code });
 
-function createFakeEcash({ federationId = 'f'.repeat(64), network = 'testnet', fee = 1, houseBalance = 0 } = {}) {
+function createFakeEcash({ federationId = 'f'.repeat(64), network = 'mainnet', fee = 1, houseBalance = 0 } = {}) {
   const m = {
     federationId, network, fee, status: 'ACTIVE',
     house: houseBalance,
@@ -22,6 +22,7 @@ function createFakeEcash({ federationId = 'f'.repeat(64), network = 'testnet', f
     loseNextReply: false,    // the next receive/send happens, but its reply never arrives
     crashBeforeNextSwap: false, // the next receive/send dies before anything happens
     loseNextNote: false,     // the next send swaps, then its note is lost for good (SEND_LOST)
+    refuseNextSend: false,   // the helper refuses the next send outright; nothing happens
     feesPaid: 0,
   };
 
@@ -87,6 +88,7 @@ function createFakeEcash({ federationId = 'f'.repeat(64), network = 'testnet', f
       reach();
       maybeCrash();
       if (m.status !== 'ACTIVE') throw fail('MINT_MIGRATING');
+      if (m.refuseNextSend) { m.refuseNextSend = false; throw fail('BAD_REQUEST', 'the send was refused'); }
       if (amount <= m.fee) throw fail('BAD_REQUEST', 'send amount must exceed swap fee');
       if (m.house < amount + m.fee) throw fail('INSUFFICIENT_FUNDS', `need ${amount + m.fee} grains, available ${m.house} grains`);
       m.house -= amount + m.fee; m.feesPaid += m.fee;

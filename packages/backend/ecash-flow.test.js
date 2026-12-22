@@ -2,12 +2,12 @@
 
 // Ecash at the cashier, end to end over a real socket: the page's events in,
 // the page's events out. The mint and the helper are the FakeMint.
-const FEDERATION = 'b5786e95336b32259468f7fd2ccf0dfed3619d51896bffcddd17a5f4f0028d5f';
+const FEDERATION = '927995125a1100a2e1ee6d56d048632008d18a52911047bec85b2f7ffbf0f9f5';
 Object.assign(process.env, {
   SATOSHISTACKS_DB_PATH: ':memory:',
   SCRUPLE_ENABLED: 'true',
   REALMONEY_ENABLED: 'false',
-  SCRUPLE_NETWORK: 'testnet',
+  SCRUPLE_NETWORK: 'mainnet',
   SCRUPLE_ONCHAIN_ENABLED: 'false',
   SCRUPLE_ECASH_ENABLED: 'true',
   SCRUPLE_ECASH_MINT_URL: 'https://mint.invalid',
@@ -48,7 +48,7 @@ test('a player deposits a note, sees the balance, withdraws a note and sees it c
   const io = new Server(server);
   const mint = createFakeEcash({ federationId: FEDERATION, houseBalance: 50000 });
   let base = null, ecash = null, ecashOn = true, handlers = null;
-  const chain = createNoChain({ network: 'testnet' });
+  const chain = createNoChain({ network: 'mainnet' });
   handlers = setup(io, new Map(), new Map(), new Map(), new Map(), () => {}, new Map(), () => base, () => base, () => (ecashOn ? ecash : null));
   base = createScruplePayments({ node: chain.node, teller: chain.teller, db, config, getGame: () => null, alert: () => {},
     ecash: { walletGrains: () => ecash.walletGrains(), owns: id => ecash.owns(id) } });
@@ -106,7 +106,7 @@ test('a player deposits a note, sees the balance, withdraws a note and sees it c
     // Withdraw: the note comes back to its owner only.
     const withdrawn = await request(a, 'ecash-cashout-request', { ...mine, amount: 25000, requestId: 'cashout-request-1' }, 'ecash-cashout-result');
     assert.deepEqual([withdrawn.kind, withdrawn.status, withdrawn.amountGrains, withdrawn.requestId], ['ecash', 'ready', 25000, 'cashout-request-1']);
-    assert.equal(mint.noteOf(withdrawn.note).amount, 25000);
+    assert.equal(mint.noteOf(withdrawn.note).amount, 25001, 'the amount plus the mint\'s collecting fee');
     assert.equal(db.getAccountBalance(alice), 35000);
     const repeat = await request(a, 'ecash-cashout-request', { ...mine, amount: 25000, requestId: 'cashout-request-1' }, 'ecash-cashout-result');
     assert.equal(repeat.note, withdrawn.note, 'a repeated request returns the same note');

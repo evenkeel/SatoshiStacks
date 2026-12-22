@@ -69,7 +69,8 @@
     return `${body}<button class="login-back-btn" data-action="refresh-cashout">Back to account</button></div>`;
   }
   // Withdraw: an amount in, a note out.
-  // The mint keeps a small fee from the wallet that imports a note. The site adds nothing to it.
+  // The mint keeps a small fee from the wallet that imports a note. The house puts
+  // that fee inside the note, so the player's wallet receives the full amount.
   const mintFee = e => Number(e?.swapFeeGrains) > 0 ? Number(e.swapFeeGrains) : 0;
   function ecashWithdrawHTML(state) {
     const e = state.ecash || {};
@@ -78,7 +79,7 @@
     if (!e.withdrawalsEnabled) return `<button class="wallet-btn secondary" disabled>Withdraw as ecash</button>${state.lightningStatus !== 'ready' ? '' : '<p class="wallet-status" role="status">Ecash withdrawals are paused right now. Your balance stays recorded.</p>'}`;
     if (available <= 0) return '<p class="wallet-status">No funds are available to withdraw.</p>';
     if (available < min) return `<p class="wallet-status">The smallest ecash withdrawal is ${gr(min)}.</p>`;
-    return `<div class="wallet-amount">Withdraw as ecash</div><p class="wallet-status">You get an ecash note to import into your Scruple ecash wallet. It is ready in a few seconds${mintFee(e) ? `. The mint keeps a fee of ${gr(mintFee(e))} when your wallet imports the note; the site charges nothing` : ' and there is no fee'}. Only your available account balance can be withdrawn.</p>
+    return `<div class="wallet-amount">Withdraw as ecash</div><p class="wallet-status">You get an ecash note to import into your Scruple ecash wallet. It is ready in a few seconds${e.coversCollectFee ? ', and there is no fee: the note also covers what the mint charges your wallet to import it, so you receive the full amount' : mintFee(e) ? `. The mint keeps a fee of ${gr(mintFee(e))} when your wallet imports the note; the site charges nothing` : ' and there is no fee'}. Only your available account balance can be withdrawn.</p>
         <label for="ecashWithdrawalAmount">Amount in grains</label><input id="ecashWithdrawalAmount" class="wallet-invoice-input wallet-grains-input" type="number" min="${min}" max="${max}" step="1" value="${max}">
         <p class="wallet-status">Smallest withdrawal: ${gr(min)}. The note stays listed in your account until your wallet has collected it, so closing this window never loses it. Until then you can cancel it and the amount returns to your balance.</p>
         <button class="wallet-btn" data-action="confirm-ecash-cashout">Withdraw as ecash</button>`;
@@ -102,7 +103,7 @@
   }
   function ecashNoteHTML(note, network, ecash) {
     return `<div class="wallet-wide wallet-wide-deposit wallet-wide-note"><section class="wallet-col"><p class="wallet-amount">Your ecash note<br><b class="wallet-balance">${gr(note.amountGrains)}</b></p>`
-      + `<p class="wallet-status">Import this note into your Scruple ecash wallet: copy it, or scan the QR code with the wallet.${mintFee(ecash) ? ` The mint keeps a fee of ${gr(mintFee(ecash))} when your wallet imports it.` : ''}${testnetNote(network)}</p></section>`
+      + `<p class="wallet-status">Import this note into your Scruple ecash wallet: copy it, or scan the QR code with the wallet.${Number(note.collectFeeGrains) > 0 ? ` The note holds ${gr(Number(note.collectFeeGrains))} extra to pay the mint's import fee, so your wallet receives the full ${gr(note.amountGrains)}.` : mintFee(ecash) ? ` The mint keeps a fee of ${gr(mintFee(ecash))} when your wallet imports it.` : ''}${testnetNote(network)}</p></section>`
       + `<section class="wallet-col wallet-col-qr"><div class="wallet-qr" id="ecashNoteQR"></div>`
       + `<p class="wallet-address wallet-note-text" id="ecashNoteText">${esc(note.note)}</p>`
       + `<button class="wallet-btn" data-action="copy-ecash-note">Copy note</button></section>`

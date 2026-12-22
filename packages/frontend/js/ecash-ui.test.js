@@ -139,6 +139,13 @@ test('a ready note can be cancelled from the list and from the note screen; the 
   const withFee = cashoutHTML(ecashOnly({ ecash: { ...ecash, swapFeeGrains: 1 } }));
   assert.match(withFee, /The mint keeps a fee of 1\sgr when your wallet imports the note; the site charges nothing/);
   assert.doesNotMatch(withFee, /there is no fee/);
+  // Where the house puts the mint's fee inside the note, the player is told they get the full amount.
+  const covered = cashoutHTML(ecashOnly({ ecash: { ...ecash, swapFeeGrains: 1, coversCollectFee: true } }));
+  assert.match(covered, /there is no fee: the note also covers what the mint charges your wallet to import it, so you receive the full amount/);
+  assert.doesNotMatch(covered, /The mint keeps a fee/);
+  const coveredNote = ecashNoteHTML({ requestId: 'req-ready', amountGrains: 30000, collectFeeGrains: 1, note: NOTE }, 'mainnet', { swapFeeGrains: 1 });
+  assert.match(coveredNote, /The note holds 1\sgr extra to pay the mint's import fee, so your wallet receives the full 30,000\sgr/);
+  assert.doesNotMatch(coveredNote, /The mint keeps a fee/);
 });
 
 test('the waiting screen says how many payments are in front, then goes back to the working line', () => {

@@ -1,6 +1,6 @@
 # Satoshi Stacks — eCash Deposits & Withdrawals (v4, simple)
 
-**Status:** Proposed · **Date:** 2026-12-13 · **Repo:** `evenkeel/SatoshiStacks` @ `a2f7afc` · **Mint:** testmint.scruple.money (testnet)
+**Status:** Built, running locally on the real mint · **Updated:** 2026-12-21 · **Repo:** `evenkeel/SatoshiStacks`, branch `ecash` · **Mint:** scruple.grownostr.org (mainnet)
 
 ## 1. Scope
 
@@ -26,14 +26,14 @@ Add **ecash as a way to deposit into and withdraw from the existing account.** N
 
 | Goal | How |
 |---|---|
-| **Free** | The mint charges **1 grain per swap** (`swap_fee_grains: 1`). **The house pays it**, so the player is credited or paid the full amount. Compare: on-chain withdrawals charge a 1,000-grain fee plus network fee. |
+| **Free** | The mint charges **1 grain per swap** (`swap_fee_grains: 1`). **The house pays it**, so the player is credited or paid the full amount. A withdrawal note is also made one swap fee bigger than the amount, because the mint charges the player's wallet that fee when it imports the note: the wallet ends up with exactly what left the account. (If such a note is deposited straight back here instead, the extra returns to the house.) Compare: on-chain withdrawals charge a 1,000-grain fee plus network fee. |
 | **Fast** | One swap each way, about 2–3 s end to end (measured 2026-12-15; proving is under a second of it). There are no blocks to wait for, against ~10 minutes for an on-chain withdrawal. |
 | **Final** | A deposit is final once the mint accepts the swap. There's no 0-conf double-spend risk, unlike instant on-chain deposits. |
 | **Private** | No on-chain addresses or transactions. The mint can't see amounts or link the note to the player, and nothing shows on the chain. *Honest limit:* the site still knows which account deposited or withdrew how much, as with any account-based site. |
 
 ## 4. How it works
 
-Everything ecash runs **on the server**, through one new Rust helper, `tools/scruple-ecash-teller`. It uses the `scruple-mint` crates pinned at `86a77e0` and fetched from GitHub by cargo. Node calls it the same way it calls the existing `scruple-teller`.
+Everything ecash runs **on the server**, through one new Rust helper, `tools/scruple-ecash-teller`. It uses the `scruple-mint` crates pinned at `e5d110f` and fetched from GitHub by cargo. Node calls it the same way it calls the existing `scruple-teller`.
 
 The browser never talks to the mint. That also sidesteps the mint's missing CORS headers and the 13-second browser proving.
 
@@ -57,32 +57,38 @@ On a definitive failure, release the reservation, the same way a failed on-chain
 
 **Books.** The house ecash balance counts as wallet funds. Uncollected withdrawal notes count as owed. Swap fees are a house expense. All of this goes in the existing books/solvency check and the admin money view.
 
-## 5. Network: testnet first
+## 5. Network: mainnet
 
-- Run it as a **separate testnet copy** of the site: `SCRUPLE_NETWORK=testnet`, its own database and house wallet, on-chain deposits and withdrawals switched off. Start locally, then a subdomain.
-- **Startup guard:** refuse to start with ecash on unless the instance network and `federation_id` match the mint's `/v1/info`. Testnet ecash must never touch mainnet accounts.
-- The mainnet site is untouched, with ecash off.
+The testnet phase ended on 2026-12-21, when a mainnet mint went live. The owner's decision: build on the real thing.
 
-## 6. Mint facts (checked 2026-12-13)
+- **Local copy first:** `node scripts/run-local-ecash.cjs` runs the site on the real mint with ecash as its only rail, with its own database and house wallet in `.ecash-local/`. Real grains, small amounts.
+- **Then the live site:** set the `SCRUPLE_ECASH_*` settings beside the on-chain ones (`deployment/scruple-runbook.md`, "Ecash"). With `SCRUPLE_ECASH_ENABLED` unset the live site is unchanged.
+- **Startup guard:** refuse to start with ecash on unless the instance network and `federation_id` match the mint's `/v1/info`.
+
+## 6. Mint facts (checked 2026-12-21)
 
 | | |
 |---|---|
-| URL | `https://testmint.scruple.money` (3-of-4 guardians, testnet, ACTIVE) |
-| `federation_id` | `b5786e95336b32259468f7fd2ccf0dfed3619d51896bffcddd17a5f4f0028d5f` |
+| URL | `https://scruple.grownostr.org` (mainnet, ACTIVE). Any of the five guardians answers; the wallet learns the others when it joins. |
+| Guardians | 4-of-5: satoshirouter, grownostr, nostrlobby, scruple-eu, peekbtc |
+| `federation_id` | `927995125a1100a2e1ee6d56d048632008d18a52911047bec85b2f7ffbf0f9f5` |
 | Swap fee | 1 grain |
-| Mint/melt minimum | 5,000 grains (on-chain in/out of the mint, which is the player's own wallet's business, not ours) |
-| Proving | ~0.35–0.65 s native on an M4 since `86a77e0` (was ~2 s; the spec claims 100–250 ms) |
-| Testnet caveats | 1 confirmation, reserves ~100% hot, 100-bit prover security. **Not a basis for mainnet money.** |
+| Mint/melt minimum | 5,000 grains (on-chain in/out of the mint) |
+| Mint size | About 4 XSL held in total on 2026-12-21; the mint caps itself at 250 XSL of deposits |
+| Caveats | Reserves are 100% in the hot pool so far. Upstream calls the mint and wallet code **experimental and unaudited**. Keep the house float small and the withdrawal limit set. |
 
 ## 7. Build order
 
-1. `scruple-ecash-teller`: `info`, `receive`, `send`, `checkstate`, `balance`, `fund-address`/`fund-claim` (to stock the house wallet with testnet XSL).
-2. `services/scruple-ecash.js` + a FakeMint for unit tests. Live testmint tests gated behind an env var.
+1. `scruple-ecash-teller`: `info`, `receive`, `send`, `checkstate`, `balance`, `fund-address`/`fund-claim` (to stock the house wallet from the chain).
+2. `services/scruple-ecash.js` + a FakeMint for unit tests. Live tests against the mint gated behind an env var.
 3. Two new tables, `xsl_ecash_deposits` and `xsl_ecash_withdrawals`, plus the books/admin additions.
 4. Deposit flow, then withdrawal flow, each behind `SCRUPLE_ECASH_ENABLED`.
 5. UI: an "Ecash" tab in Deposit and in Withdraw, plus uncollected notes in the account panel.
 
-## 8. Before the testnet site goes public
-- Hosting: open question, but memory is no longer the obstacle. Measured for this site alone on 2026-12-15 (Apple M4, `scruple-mint@86a77e0`): making a withdrawal note takes about 3 s and peaks near 370 MB of memory; taking in a deposit takes about 2 s and peaks near 190 MB. (On the earlier pin these were about 8 s / 2.5 GB and 4 s / 1.2 GB.) Proving is about 0.65 s and 0.35 s of that; the rest is round trips to the mint. One ecash operation runs at a time. Still to do: try it on the server itself.
+## 8. Before ecash goes on the live site
+- The owner's own test on the local copy: stock the house wallet, deposit a note, withdraw one, collect it.
+- A house float and a withdrawal limit (`SCRUPLE_ECASH_MAX_WITHDRAWAL_GRAINS`) sized for an unaudited mint.
+- A Linux build of the helper on the server, a wallet passphrase, and the 24-word backup question: the helper never prints the house wallet's words, so the encrypted wallet folder plus its passphrase is the backup.
+- Hosting: open question, but memory is no longer the obstacle. Measured for this site alone on 2026-12-15 (Apple M4, `scruple-mint@86a77e0`, on testnet): making a withdrawal note takes about 3 s and peaks near 370 MB of memory; taking in a deposit takes about 2 s and peaks near 190 MB. (On the earlier pin these were about 8 s / 2.5 GB and 4 s / 1.2 GB.) Proving is about 0.65 s and 0.35 s of that; the rest is round trips to the mint. One ecash operation runs at a time. Still to do: try it on the server itself.
 - From the Dec 12 deployment notes: no alert channel; backups never leave the server.
 - Wallet backups: `deployment/backup-satoshistacks.sh` now copies the hot wallet file and the house ecash wallet folder in the same nightly run as the database (same time stamp, still encrypted, passphrases not included). The server still runs the old script until the next `harden.sh` or a manual install, and the ecash wallet folder must sit at `/var/lib/satoshistacks/<name>/ecash-wallet` or be listed in `EXTRA_WALLET_PATHS`.

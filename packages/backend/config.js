@@ -104,10 +104,10 @@ const SCRUPLE_DUST_GRAINS = 5000;
 // ==================== SCRUPLE ECASH (cashier only) ====================
 // A second way in and out of the same Scruple account: the player hands in an
 // ecash note to deposit, and is handed one to withdraw. Off by default; with it
-// off nothing below is read. TESTNET ONLY for now: the mint is a testnet mint
-// and its notes must never be credited to a mainnet account.
+// off nothing below is read. The mint must be on this instance's own network
+// (SCRUPLE_NETWORK): the server asks it at start-up and refuses to run otherwise.
 const SCRUPLE_ECASH_ENABLED = process.env.SCRUPLE_ECASH_ENABLED === 'true';
-// A site may run with ecash as its only rail (the testnet copy does): no node,
+// A site may run with ecash as its only rail (the local try-out copy does): no node,
 // no hot wallet, no on-chain addresses. Default on, so nothing changes unless set.
 const SCRUPLE_ONCHAIN_ENABLED = process.env.SCRUPLE_ONCHAIN_ENABLED !== 'false';
 const SCRUPLE_ECASH = {
@@ -129,7 +129,6 @@ const SCRUPLE_ECASH = {
 if (SCRUPLE_ECASH_ENABLED) {
   const stop = (message) => { console.error(`FATAL: ${message}`); process.exit(1); };
   if (!SCRUPLE_ENABLED) stop('SCRUPLE_ECASH_ENABLED=true needs SCRUPLE_ENABLED=true: ecash is a way in and out of the Scruple account.');
-  if (SCRUPLE.network !== 'testnet') stop(`SCRUPLE_ECASH_ENABLED=true is only allowed with SCRUPLE_NETWORK=testnet (this instance is ${SCRUPLE.network}). Testnet ecash must never touch another network's accounts.`);
   const required = {
     SCRUPLE_ECASH_MINT_URL: SCRUPLE_ECASH.mintUrl,
     SCRUPLE_ECASH_FEDERATION_ID: SCRUPLE_ECASH.federationId,

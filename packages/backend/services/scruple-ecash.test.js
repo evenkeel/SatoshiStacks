@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createScrupleEcash } = require('./scruple-ecash');
 
-const FED = 'b5786e95336b32259468f7fd2ccf0dfed3619d51896bffcddd17a5f4f0028d5f';
+const FED = '927995125a1100a2e1ee6d56d048632008d18a52911047bec85b2f7ffbf0f9f5';
 const NOTE = 'scashAexampleNoteThatIsWorthMoney0123456789';
 
 // Stands in for the helper binary: records how it was called and answers.
@@ -24,10 +24,10 @@ function fakeRun(answer) {
 const make = (answer, env = { PATH: '/usr/bin', SCRUPLE_ECASH_PASSPHRASE: 'pass', SCRUPLE_PASSPHRASE: 'hot-wallet-pass', ADMIN_TOKEN: 'secret', SCRUPLE_ECASH_NOTE_KEY: 'ab'.repeat(32) }) => {
   const fake = fakeRun(answer);
   const ecash = createScrupleEcash({ tellerPath: '/opt/ecash-teller', walletDir: '/w/ecash', mintUrl: 'https://mint.example',
-    federationId: FED, network: 'testnet', timeoutMs: 5000, run: fake.run, env });
+    federationId: FED, network: 'mainnet', timeoutMs: 5000, run: fake.run, env });
   return { ecash, calls: fake.calls };
 };
-const WALLET_FLAGS = ['--network', 'testnet', '--mint', 'https://mint.example', '--federation', FED, '--wallet-dir', '/w/ecash'];
+const WALLET_FLAGS = ['--network', 'mainnet', '--mint', 'https://mint.example', '--federation', FED, '--wallet-dir', '/w/ecash'];
 
 test('the helper is given the ecash wallet passphrase and nothing else from the site', async () => {
   const { ecash, calls } = make({ stdout: '{"ok":true,"balance":5000,"pending_send":0,"notes":2,"swap_fee_grains":1,"status":"ACTIVE","lost_sends":0}\n' });
@@ -44,7 +44,7 @@ test('a note goes to the helper on stdin and never on the command line', async (
     : '{"ok":true,"note_key":"aa","amount":5000,"received":4999,"fee":1,"reused":false}' }));
   assert.deepEqual(await ecash.decode(NOTE), { noteKey: 'aa', amount: 5000, notes: 1 });
   assert.deepEqual(await ecash.receive(NOTE), { noteKey: 'aa', amount: 5000, received: 4999, fee: 1, reused: false });
-  assert.deepEqual(calls[0].args, ['decode', '--network', 'testnet', '--federation', FED]);
+  assert.deepEqual(calls[0].args, ['decode', '--network', 'mainnet', '--federation', FED]);
   assert.deepEqual(calls[1].args, ['receive', ...WALLET_FLAGS]);
   for (const call of calls) {
     assert.equal(call.args.join(' ').includes(NOTE), false);
@@ -64,7 +64,7 @@ test('checkstate, receive-status, forget and info speak the helper\'s field name
     checkstate: { ok: true, states: [{ tree_id: 0, nullifier: 'aa', state: 'SPENT' }] },
     'receive-status': { ok: true, note_key: 'kk', amount: 9, received: 8, fee: 1, reused: true },
     forget: { ok: true, forgotten: true },
-    info: { ok: true, federation_id: FED, network: 'testnet', status: 'ACTIVE', threshold: 3, guardians_total: 4, swap_fee_grains: 1 },
+    info: { ok: true, federation_id: FED, network: 'mainnet', status: 'ACTIVE', threshold: 3, guardians_total: 4, swap_fee_grains: 1 },
   };
   const { ecash, calls } = make(call => ({ stdout: JSON.stringify(answers[call.args[0]]) }));
   assert.deepEqual(await ecash.checkstate([{ treeId: 0, nullifier: 'aa' }]), [{ treeId: 0, nullifier: 'aa', state: 'SPENT' }]);
@@ -72,8 +72,8 @@ test('checkstate, receive-status, forget and info speak the helper\'s field name
   assert.deepEqual(await ecash.receiveStatus('kk'), { noteKey: 'kk', amount: 9, received: 8, fee: 1, reused: true });
   assert.deepEqual(JSON.parse(calls[1].stdin), { note_key: 'kk' });
   assert.deepEqual(await ecash.forget('e7-abc'), { forgotten: true });
-  assert.deepEqual(calls[2].args, ['forget', '--network', 'testnet', '--wallet-dir', '/w/ecash']);
-  assert.deepEqual(await ecash.info(), { federationId: FED, network: 'testnet', status: 'ACTIVE', threshold: 3, guardiansTotal: 4, swapFeeGrains: 1 });
+  assert.deepEqual(calls[2].args, ['forget', '--network', 'mainnet', '--wallet-dir', '/w/ecash']);
+  assert.deepEqual(await ecash.info(), { federationId: FED, network: 'mainnet', status: 'ACTIVE', threshold: 3, guardiansTotal: 4, swapFeeGrains: 1 });
   assert.deepEqual(calls[3].args, ['info', '--mint', 'https://mint.example']);
 });
 
@@ -98,26 +98,26 @@ test('a crash, a timeout or an unreadable reply is UNKNOWN, and the note is not 
 // The real helper, where it has been built. Everything here is offline: no
 // wallet is opened and the mint is never contacted.
 const BUILT = path.resolve(__dirname, '../../../tools/scruple-ecash-teller/target/release/scruple-ecash-teller');
-test('the built helper refuses mainnet, malformed notes and unknown commands', { skip: !fs.existsSync(BUILT) && 'helper not built' }, async () => {
+test('the built helper refuses malformed notes and a network that is not named in full', { skip: !fs.existsSync(BUILT) && 'helper not built' }, async () => {
   const real = network => createScrupleEcash({ tellerPath: BUILT, walletDir: path.join(os.tmpdir(), 'ecash-teller-does-not-exist'), mintUrl: 'https://mint.invalid', federationId: FED, network, timeoutMs: 20000 });
-  await assert.rejects(real('testnet').decode('scashAnotanote'), error => error.code === 'BAD_TOKEN');
-  await assert.rejects(real('testnet').decode('hello'), error => error.code === 'BAD_TOKEN');
-  await assert.rejects(real('mainnet').decode('scashAnotanote'), error => error.code === 'BAD_REQUEST' && /only runs on testnet/.test(error.message));
-  await assert.rejects(real('mainnet').balance(), error => error.code === 'BAD_REQUEST');
+  await assert.rejects(real('mainnet').decode('scashAnotanote'), error => error.code === 'BAD_TOKEN');
+  await assert.rejects(real('mainnet').decode('hello'), error => error.code === 'BAD_TOKEN');
+  await assert.rejects(real('main').decode('scashAnotanote'), error => error.code === 'BAD_REQUEST' && /must be mainnet, testnet or devnet/.test(error.message));
+  await assert.rejects(real('').balance(), error => error.code === 'BAD_REQUEST');
 });
 
-// Live tests against the real testnet mint. They need the built helper and a
-// stocked house wallet, and they spend real testnet grains, so they only run
+// Live tests against the real mint. They need the built helper and a stocked
+// house wallet, and they spend REAL grains (two swap fees), so they only run
 // when asked for:  ECASH_LIVE_TEST=1 ECASH_LIVE_WALLET_DIR=<dir> npm test
 const live = process.env.ECASH_LIVE_TEST === '1' && fs.existsSync(BUILT) && process.env.ECASH_LIVE_WALLET_DIR;
-test('LIVE testmint: the mint is the federation this site was built for', { skip: !live && 'set ECASH_LIVE_TEST=1 and ECASH_LIVE_WALLET_DIR' }, async () => {
-  const ecash = createScrupleEcash({ tellerPath: BUILT, walletDir: process.env.ECASH_LIVE_WALLET_DIR, mintUrl: 'https://testmint.scruple.money', federationId: FED, network: 'testnet' });
+test('LIVE mint: the mint is the federation this site was built for', { skip: !live && 'set ECASH_LIVE_TEST=1 and ECASH_LIVE_WALLET_DIR' }, async () => {
+  const ecash = createScrupleEcash({ tellerPath: BUILT, walletDir: process.env.ECASH_LIVE_WALLET_DIR, mintUrl: 'https://scruple.grownostr.org', federationId: FED, network: 'mainnet' });
   const info = await ecash.info();
-  assert.deepEqual([info.federationId, info.network, info.status], [FED, 'testnet', 'ACTIVE']);
+  assert.deepEqual([info.federationId, info.network, info.status], [FED, 'mainnet', 'ACTIVE']);
   assert.equal(3 * info.threshold > 2 * info.guardiansTotal, true);
 });
-test('LIVE testmint: a note made by the house wallet can be deposited once, and then shows as spent', { skip: !live && 'set ECASH_LIVE_TEST=1 and ECASH_LIVE_WALLET_DIR' }, async () => {
-  const ecash = createScrupleEcash({ tellerPath: BUILT, walletDir: process.env.ECASH_LIVE_WALLET_DIR, mintUrl: 'https://testmint.scruple.money', federationId: FED, network: 'testnet' });
+test('LIVE mint: a note made by the house wallet can be deposited once, and then shows as spent', { skip: !live && 'set ECASH_LIVE_TEST=1 and ECASH_LIVE_WALLET_DIR' }, async () => {
+  const ecash = createScrupleEcash({ tellerPath: BUILT, walletDir: process.env.ECASH_LIVE_WALLET_DIR, mintUrl: 'https://scruple.grownostr.org', federationId: FED, network: 'mainnet' });
   const before = (await ecash.balance()).balance;
   assert.ok(before >= 3000, 'the live wallet needs at least 3,000 grains');
   const reference = `live-${Date.now()}`;

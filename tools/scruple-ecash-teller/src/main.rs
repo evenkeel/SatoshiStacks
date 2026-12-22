@@ -16,7 +16,7 @@
 //!   * `receive` remembers every note it has swapped in, so the caller can ask
 //!     again about a note after a crash and get the same answer.
 //!
-//! Testnet only. Every command prints exactly one JSON object on stdout:
+//! Every command prints exactly one JSON object on stdout:
 //!   {"ok":true, ...}   or   {"ok":false,"code":"...","error":"..."}
 //! Requests that carry a note or an amount are read as one JSON object from stdin,
 //! so a note never appears in a command line. The wallet passphrase is read only
@@ -109,12 +109,15 @@ fn parse_hash(s: &str, what: &str) -> Result<Hash32, Failure> {
     }
 }
 
-/// This build only ever talks to testnet. Mainnet ecash is a separate decision
-/// with its own review; it must not become reachable through a config typo.
-fn require_testnet(flags: &HashMap<String, String>) -> Result<(), Failure> {
+/// The network the caller says it is on, spelled out in full. The wallet is
+/// opened for that network only and the mint must say it is on the same one, so
+/// a note from one network can never be taken for another's.
+fn network(flags: &HashMap<String, String>) -> Result<Network, Failure> {
     match required(flags, "network")? {
-        "testnet" => Ok(()),
-        other => fail("BAD_REQUEST", format!("this helper only runs on testnet, not {other:?}")),
+        "mainnet" => Ok(Network::Mainnet),
+        "testnet" => Ok(Network::Testnet),
+        "devnet" => Ok(Network::Devnet),
+        other => fail("BAD_REQUEST", format!("--network must be mainnet, testnet or devnet, not {other:?}")),
     }
 }
 
@@ -122,11 +125,12 @@ struct Ctx {
     dir: PathBuf,
     mint: String,
     fed: Hash32,
+    network: Network,
 }
 
 fn ctx(flags: &HashMap<String, String>) -> Result<Ctx, Failure> {
-    require_testnet(flags)?;
     Ok(Ctx {
+        network: network(flags)?,
         dir: PathBuf::from(required(flags, "wallet-dir")?),
         mint: required(flags, "mint")?.to_string(),
         fed: parse_hash(required(flags, "federation")?, "--federation")?,
@@ -207,10 +211,10 @@ async fn open(c: &Ctx, create: bool) -> Result<(Wallet, FederationInfo, bool), F
     let exists = c.dir.join(WALLET_STATE_FILE).exists();
     let pass = passphrase_for(&c.dir)?;
     let mut wallet = if exists {
-        Wallet::open(&c.dir, Network::Testnet, pass).map_err(wallet_err)?
+        Wallet::open(&c.dir, c.network, pass).map_err(wallet_err)?
     } else if create {
         // The 24 words stay inside the wallet file. They are never printed.
-        let (w, _words) = Wallet::init(&c.dir, Network::Testnet, pass, Some(HOUSE_BALANCE_CAP)).map_err(wallet_err)?;
+        let (w, _words) = Wallet::init(&c.dir, c.network, pass, Some(HOUSE_BALANCE_CAP)).map_err(wallet_err)?;
         w
     } else {
         return fail("WALLET", "there is no house ecash wallet yet; run init first");
@@ -229,8 +233,8 @@ async fn open(c: &Ctx, create: bool) -> Result<(Wallet, FederationInfo, bool), F
             format!("the mint is federation {}, expected {}", hex::encode(info.federation_id), hex::encode(c.fed)),
         );
     }
-    if info.network != Network::Testnet {
-        return fail("FEDERATION_MISMATCH", format!("the mint is on {}, expected testnet", info.network));
+    if info.network != c.network {
+        return fail("FEDERATION_MISMATCH", format!("the mint is on {}, expected {}", info.network, c.network));
     }
     let fed_hex = hex::encode(c.fed);
     let cap = wallet.balances().into_iter().find(|b| b.federation_id == fed_hex).map(|b| b.soft_balance_cap_grains);
@@ -359,7 +363,7 @@ async fn cmd_init(flags: &HashMap<String, String>) -> Result<Value, Failure> {
 }
 
 fn cmd_decode(flags: &HashMap<String, String>) -> Result<Value, Failure> {
-    require_testnet(flags)?;
+    network(flags)?;
     let fed = parse_hash(required(flags, "federation")?, "--federation")?;
     let body = read_body()?;
     let p = parse_token(body_str(&body, "token")?, &fed)?;
@@ -575,7 +579,7 @@ async fn cmd_send(flags: &HashMap<String, String>) -> Result<Value, Failure> {
 /// The caller has stored the note; drop our copy of it. The rest of the entry
 /// stays so the reference can never be used for a second note.
 fn cmd_forget(flags: &HashMap<String, String>) -> Result<Value, Failure> {
-    require_testnet(flags)?;
+    network(flags)?;
     let dir = PathBuf::from(required(flags, "wallet-dir")?);
     let body = read_body()?;
     let reference = body_str(&body, "reference")?;
@@ -768,11 +772,13 @@ mod tests {
     }
 
     #[test]
-    fn only_testnet_is_accepted() {
+    fn the_network_must_be_named_in_full() {
         let flags = |n: &str| HashMap::from([("network".to_string(), n.to_string())]);
-        assert!(require_testnet(&flags("testnet")).is_ok());
-        assert_eq!(require_testnet(&flags("mainnet")).err().map(|f| f.code), Some("BAD_REQUEST"));
-        assert!(require_testnet(&HashMap::new()).is_err());
+        assert!(matches!(network(&flags("mainnet")), Ok(Network::Mainnet)));
+        assert!(matches!(network(&flags("testnet")), Ok(Network::Testnet)));
+        assert_eq!(network(&flags("main")).err().map(|f| f.code), Some("BAD_REQUEST"));
+        assert_eq!(network(&flags("")).err().map(|f| f.code), Some("BAD_REQUEST"));
+        assert!(network(&HashMap::new()).is_err());
     }
 
     #[test]

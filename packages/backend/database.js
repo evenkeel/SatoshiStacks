@@ -157,6 +157,16 @@ function createEcashSchema() {
   try { db.exec('ALTER TABLE xsl_ecash_withdrawals ADD COLUMN cancel_requested_at INTEGER'); } catch (_) { /* already there */ }
   // The cancelled note's key (as deposits know notes), so it can never be deposited afterwards.
   try { db.exec('ALTER TABLE xsl_ecash_withdrawals ADD COLUMN cancel_note_key TEXT'); } catch (_) { /* already there */ }
+  // What the house adds to the note so the player's wallet, which pays the mint's
+  // fee when it imports the note, ends up with the full amount. Written down
+  // before the note is made; empty on notes made before the house covered it.
+  try { db.exec('ALTER TABLE xsl_ecash_withdrawals ADD COLUMN collect_fee INTEGER'); } catch (_) { /* already there */ }
+  // The withdrawal note's key (as deposits know notes), so a note handed out here
+  // and deposited straight back is recognised.
+  try { db.exec('ALTER TABLE xsl_ecash_withdrawals ADD COLUMN note_key TEXT'); } catch (_) { /* already there */ }
+  // On a deposit of one of this site's own withdrawal notes: the collecting fee
+  // the house put inside it. It returns to the house and is not credited.
+  try { db.exec('ALTER TABLE xsl_ecash_deposits ADD COLUMN own_fee INTEGER'); } catch (_) { /* already there */ }
 }
 
 // Scruple-only records beside the grains ledger.

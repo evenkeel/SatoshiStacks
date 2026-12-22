@@ -86,3 +86,5 @@ tools/scruple-teller/target/
 # wallets hold seeds: never commit them)
 tools/scruple-ecash-teller/target/
 .testnet/
+# The local copy on the real mint: database, house and player ecash wallets, keys.
+.ecash-local/

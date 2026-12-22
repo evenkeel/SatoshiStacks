@@ -13,7 +13,7 @@ A working subset of SIP-0002 v1.1, limited to the parts this site uses. The full
 | `GET /v1/info` | Startup + hourly | Read `federation_id`, `network`, `status` (`ACTIVE`/`MIGRATING`), `swap_fee_grains`. Verify the quorum is safe (`3*M > 2*N`). If `MIGRATING`, stop new buy-ins and alert. |
 | `POST /v1/swap` | Buy-in (receive) and cash-out (create player note) | Needs a client STARK proof (~100–250 ms) and a `request_id`. Same `request_id` + same params returns the cached result. Mismatched params return `409`. |
 | `POST /v1/checkstate` | Did the player claim their cash-out? Reconciliation | Takes up to 1,024 nullifiers and returns `UNSPENT`/`PENDING`/`SPENT`. |
-| `POST /v1/mint/quote/xsl` + `/v1/mint/xsl` | Stocking the house ecash wallet with testnet XSL (`fund` tool) | Operator only. |
+| `POST /v1/mint/quote/xsl` + `/v1/mint/xsl` | Stocking the house ecash wallet from the chain (`fund-address`, `fund-claim`) | Operator only. Since `e5d110f` a quote is tied to a key from the wallet's seed, and only that wallet can claim it. |
 | `POST /v1/restore` | House wallet disaster recovery | Recovers house notes from its BIP-39 seed. |
 
 ## Bearer note format (`scashA...`)
@@ -42,11 +42,11 @@ A working subset of SIP-0002 v1.1, limited to the parts this site uses. The full
 - Counted in the existing books/solvency checks alongside the on-chain hot wallet.
 
 ## The mint
-- `https://testmint.scruple.money` (testnet, 3-of-4). `federation_id` `b5786e95…028d5f`.
-- Crates: `scruple-cash-core`, `scruple-cash-zk`, `scruple-cash-wallet` from `scruple-money/scruple-mint` @ `86a77e06c14fd56a0dd5534fb59bd5c41125ce6f`.
-- Working example: this repo's own `tools/scruple-ecash-teller` (`src/main.rs`), with the live tests behind `ECASH_LIVE_TEST=1`. A player's test wallet: `node scripts/run-testnet-ecash.cjs wallet ...`.
+- `https://scruple.grownostr.org` (mainnet, 4-of-5). `federation_id` `92799512…f0f9f5`.
+- Crates: `scruple-cash-core`, `scruple-cash-zk`, `scruple-cash-wallet` from `scruple-money/scruple-mint` @ `e5d110f767152b6f9f623cbc5cfd0d077105ac23`.
+- Working example: this repo's own `tools/scruple-ecash-teller` (`src/main.rs`), with the live tests behind `ECASH_LIVE_TEST=1`. A player's wallet for trying it: `scripts/ecash-wallet ...`.
 
-## Measured latency (measured 2026-12-15 at `86a77e0` on an Apple M4, not the spec)
+## Measured latency (measured 2026-12-15 at `86a77e0` on an Apple M4 against the testnet mint, not the spec)
 | Step | Time |
 |---|---|
 | STARK proving, native | **~0.65 s** withdrawal (1 in, 2 out), **~0.35 s** deposit (1 in, 1 out). Was ~1.7–2.5 s before `86a77e0` |
@@ -64,5 +64,5 @@ Show a spinner of about 3 s on ecash deposits and withdrawals. It's acceptable a
 - Lock a note to a Nostr npub (Nostr uses secp256k1, locks use SQIsign).
 - Use Lightning invoices (Scruple eCash has no Lightning).
 - Call the mint from the browser (no CORS) or prove in the browser (13–14 s).
-- Credit testnet ecash to a mainnet account. The instance network must match the mint's.
+- Credit ecash from another network or another mint. The instance network and federation must match the mint's.
 - Recover an unswapped bearer note from a seed. Swap on receipt.
