@@ -283,9 +283,11 @@ Ecash is a second way in and out of the same account. It is off unless
   network or federation differ from the settings. Upstream describes the mint
   and wallet code as experimental and unaudited, so the house ecash wallet
   should hold only what a day of withdrawals needs.
-- **The helper.** `tools/scruple-ecash-teller`, built with `cargo build --release`
-  on the server (it fetches the pinned upstream code from GitHub). It is the
-  only program that opens the house ecash wallet.
+- **The helper.** `tools/scruple-ecash-teller`, built for the server's platform
+  on a machine with Rust (`cargo zigbuild --release --target
+  x86_64-unknown-linux-gnu.2.31`; it fetches the pinned upstream code from
+  GitHub) and installed at `/opt/scruple-ecash-teller/`. It is the only program
+  that opens the house ecash wallet.
 - **Settings.** The `SCRUPLE ECASH` block in `packages/backend/.env.example`.
   Set `SCRUPLE_ECASH_PASSPHRASE` before the wallet is first made, then make it:
   `scruple-ecash-teller init --network mainnet --mint <url> --federation <id> --wallet-dir <dir>`.
@@ -297,6 +299,11 @@ Ecash is a second way in and out of the same account. It is off unless
 - **Backups.** The helper never prints the wallet's 24 words. The backup is the
   wallet folder (the nightly job copies it) together with the passphrase, kept
   somewhere else.
+- **On the server.** `create-scruple-ecash-wallet.sh` makes the passphrase,
+  the note key and the wallet (as the app's user). `stock-scruple-ecash-wallet.sh`
+  asks the owner for a note and adds it as float; on the owner's Mac,
+  double-clicking `Stock LIVE house wallet.command` runs it over SSH.
+  `scruple-go-live.sh` turns ecash on for a release once the wallet exists.
 - **Trying it first.** `node scripts/run-local-ecash.cjs` runs a local copy on
   the real mint with ecash as its only rail, everything kept in `.ecash-local/`.
 
