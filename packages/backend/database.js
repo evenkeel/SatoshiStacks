@@ -101,6 +101,95 @@ function createMoneySchema(p) {
   `);
 }
 
+// Scruple ecash at the cashier (services/scruple-ecash-payments.js). Both tables
+// sit beside the grains ledger and only ever gain rows while SCRUPLE_ECASH_ENABLED
+// is on. A note is known here by `note_key`, a hash of its nullifiers; the note
+// itself is never stored for a deposit, and for a withdrawal only encrypted and
+// only until the player has collected it.
+function createEcashSchema() {
+  db.exec(`
+    -- One row per note a player hands in. Written BEFORE the mint is asked to
+    -- swap it. UNIQUE(note_key) means a note can be credited at most once.
+    CREATE TABLE IF NOT EXISTS xsl_ecash_deposits (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      request_id TEXT    NOT NULL UNIQUE,
+      note_key   TEXT    NOT NULL UNIQUE,
+      user_id    TEXT    NOT NULL,
+      amount     INTEGER NOT NULL CHECK(amount > 0),
+      received   INTEGER,
+      fee        INTEGER,
+      state      TEXT    NOT NULL CHECK(state IN ('PENDING','DONE','FAILED')),
+      last_error TEXT,
+      created_at INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+      updated_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_xsl_ecash_deposits_state ON xsl_ecash_deposits(state);
+    -- The note behind each ecash withdrawal. The ledger row (reserved ->
+    -- in_flight -> succeeded) carries the money; this carries the note.
+    --   RESERVED  account debited, note not made yet
+    --   UNCLAIMED note made and kept (encrypted) until the player imports it
+    --   COLLECTED the mint shows it spent; our copy is deleted
+    --   FAILED    refused before anything was sent, or cancelled by the player
+    --             (last_error 'cancelled': the house took the uncollected note
+    --             back at the mint first); the account was re-credited
+    --   REVIEW    outcome unknown; never refunded automatically
+    CREATE TABLE IF NOT EXISTS xsl_ecash_withdrawals (
+      ledger_id    INTEGER PRIMARY KEY REFERENCES xsl_ledger_entries(id) ON DELETE CASCADE,
+      request_id   TEXT    NOT NULL UNIQUE,
+      user_id      TEXT    NOT NULL,
+      amount       INTEGER NOT NULL CHECK(amount > 0),
+      fee          INTEGER,
+      state        TEXT    NOT NULL CHECK(state IN ('RESERVED','UNCLAIMED','COLLECTED','FAILED','REVIEW')),
+      note_enc     TEXT,
+      tree_id      INTEGER,
+      nullifier    TEXT,
+      issued_at    INTEGER,
+      collected_at INTEGER,
+      last_error   TEXT,
+      cancel_requested_at INTEGER,
+      cancel_note_key TEXT,
+      created_at   INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_xsl_ecash_withdrawals_state ON xsl_ecash_withdrawals(state);
+    CREATE INDEX IF NOT EXISTS idx_xsl_ecash_withdrawals_user ON xsl_ecash_withdrawals(user_id);
+  `);
+  // The owner taking spare house money out as an ecash note (the admin page).
+  // It is no player's money, so it has no ledger row: the wallet simply holds
+  // less. Written BEFORE the mint is asked, like every other request.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS xsl_house_ecash_withdrawals (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      request_id   TEXT    NOT NULL UNIQUE,
+      amount       INTEGER NOT NULL CHECK(amount > 0),
+      collect_fee  INTEGER NOT NULL CHECK(collect_fee >= 0),
+      fee          INTEGER,
+      state        TEXT    NOT NULL CHECK(state IN ('RESERVED','UNCLAIMED','COLLECTED','FAILED','REVIEW')),
+      note_enc     TEXT,
+      note_key     TEXT,
+      tree_id      INTEGER,
+      nullifier    TEXT,
+      issued_ms    INTEGER,
+      collected_at INTEGER,
+      last_error   TEXT,
+      created_at   INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+    );
+  `);
+  // Set, before the mint is asked, when the player cancels an uncollected note.
+  try { db.exec('ALTER TABLE xsl_ecash_withdrawals ADD COLUMN cancel_requested_at INTEGER'); } catch (_) { /* already there */ }
+  // The cancelled note's key (as deposits know notes), so it can never be deposited afterwards.
+  try { db.exec('ALTER TABLE xsl_ecash_withdrawals ADD COLUMN cancel_note_key TEXT'); } catch (_) { /* already there */ }
+  // What the house adds to the note so the player's wallet, which pays the mint's
+  // fee when it imports the note, ends up with the full amount. Written down
+  // before the note is made; empty on notes made before the house covered it.
+  try { db.exec('ALTER TABLE xsl_ecash_withdrawals ADD COLUMN collect_fee INTEGER'); } catch (_) { /* already there */ }
+  // The withdrawal note's key (as deposits know notes), so a note handed out here
+  // and deposited straight back is recognised.
+  try { db.exec('ALTER TABLE xsl_ecash_withdrawals ADD COLUMN note_key TEXT'); } catch (_) { /* already there */ }
+  // On a deposit of one of this site's own withdrawal notes: the collecting fee
+  // the house put inside it. It returns to the house and is not credited.
+  try { db.exec('ALTER TABLE xsl_ecash_deposits ADD COLUMN own_fee INTEGER'); } catch (_) { /* already there */ }
+}
+
 // Scruple-only records beside the grains ledger.
 function createScrupleSchema() {
   db.exec(`
@@ -376,6 +465,7 @@ function initDatabase() {
   createMoneySchema('');
   createMoneySchema('xsl_');
   createScrupleSchema();
+  createEcashSchema();
   console.log('[Database] Schema initialized successfully');
 }
 

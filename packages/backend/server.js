@@ -28,6 +28,9 @@ const { settleRetiredSnapshot } = require('./services/retired-tables');
 const siteStatus = require('./services/site-status');
 const { createScrupleTeller } = require('./services/scruple-teller');
 const { createScruplePayments } = require('./services/scruple-payments');
+const { createNoChain } = require('./services/scruple-no-chain');
+const { createScrupleEcash } = require('./services/scruple-ecash');
+const { createScrupleEcashPayments } = require('./services/scruple-ecash-payments');
 const { createAlerts, createReadinessWatch, channelsFromConfig } = require('./services/alerts');
 const { authenticatedSocketId } = require('./socket-session');
 
@@ -357,11 +360,16 @@ let lightning = null;
 let payments = null;
 let accountPayments = null;
 let walletReady = false;
+// Scruple ecash at the cashier. Stays null unless SCRUPLE_ECASH_ENABLED.
+let ecashPayments = null;
+// Resolved once the server may start taking connections (see START below).
+let mayStart = Promise.resolve();
 
 const walletHandlers = socketHandlers.setup(
   io, games, userSockets, socketUsers, observerSockets, broadcastGameState, waitlists,
   () => payments,
   () => accountPayments,
+  () => ecashPayments,
 );
 recoverInProgressHands();
 
@@ -460,10 +468,19 @@ if (config.SCRUPLE_ENABLED) {
   }
   const reportWalletReady = createReadinessWatch({ send: alerts.send });
   const S = config.SCRUPLE;
-  const scruplePayments = createScruplePayments({
+  // With the on-chain rail switched off there is no node and no hot wallet:
+  // the payments service is shown an empty chain and ecash is the only rail.
+  const chain = config.SCRUPLE_ONCHAIN_ENABLED ? {
     node: createScrupleNode({ rpc: S.rpc, cookieFile: S.cookieFile, timeoutMs: S.rpcTimeoutMs }),
     teller: createScrupleTeller({ tellerPath: S.tellerPath, walletPath: S.walletPath, rpc: S.rpc,
       cookieFile: S.cookieFile, network: S.network, timeoutMs: S.tellerTimeoutMs }),
+  } : createNoChain({ network: S.network });
+  if (!config.SCRUPLE_ONCHAIN_ENABLED) console.log('[Scruple] On-chain deposits and withdrawals are switched off on this instance (SCRUPLE_ONCHAIN_ENABLED=false).');
+  const scruplePayments = createScruplePayments({
+    node: chain.node,
+    teller: chain.teller,
+    // The house ecash wallet backs players' balances beside the hot wallet.
+    ...(config.SCRUPLE_ECASH_ENABLED ? { ecash: { walletGrains: () => ecashPayments.walletGrains(), owns: (id) => ecashPayments.owns(id) } } : {}),
     db,
     config,
     getGame: (id) => games.get(id),
@@ -475,12 +492,44 @@ if (config.SCRUPLE_ENABLED) {
   });
   accountPayments = scruplePayments;
   adminRoutes.setPayments(scruplePayments);
+  if (config.SCRUPLE_ECASH_ENABLED) {
+    const C = config.SCRUPLE_ECASH;
+    ecashPayments = createScrupleEcashPayments({
+      ecash: createScrupleEcash({ tellerPath: C.tellerPath, walletDir: C.walletDir, mintUrl: C.mintUrl,
+        federationId: C.federationId, network: S.network, timeoutMs: C.tellerTimeoutMs }),
+      db,
+      config,
+      base: scruplePayments,
+      onDeposit: (row) => walletHandlers.accountDepositConfirmed(row),
+      onRefund: (row) => walletHandlers.refundToPlayer(row),
+      onWithdrawalUpdate: (userId, status) => walletHandlers.ecashUpdated(userId, status),
+      alert: (m) => { alerts.send(m); },
+    });
+    adminRoutes.setEcash(ecashPayments);
+    // Start-up guard: ecash from another network or another mint must never be credited here.
+    // The mint itself is asked what it is, and the server does not start taking
+    // connections unless its network and federation are the ones configured.
+    mayStart = ecashPayments.verifyMint().then((info) => {
+      console.log(`[Ecash] Mint verified: ${info.network}, federation ${info.federationId.slice(0, 12)}…, ${info.threshold} of ${info.guardiansTotal} guardians, swap fee ${info.swapFeeGrains} grain(s).`);
+    }, (error) => {
+      console.error(`FATAL: SCRUPLE_ECASH_ENABLED=true but the mint could not be verified: ${error.message}. Refusing to start.`);
+      process.exit(1);
+    });
+  }
   let maintenanceRunning = false;
   let failedPasses = 0;
+  let lastEcashPass = 0;
   async function maintainScrupleWallet() {
     if (maintenanceRunning) return;
     maintenanceRunning = true;
     try {
+      // Ecash first: the books below count the house ecash wallet as read here.
+      // Each ecash pass asks the mint several questions, so it runs on its own,
+      // slower clock; in between, the books use the balance as last read.
+      if (ecashPayments && Date.now() - lastEcashPass >= config.SCRUPLE_ECASH.pollMs) {
+        await ecashPayments.maintain();
+        lastEcashPass = Date.now();
+      }
       const status = await scruplePayments.maintain();
       failedPasses = 0;
       walletReady = status.ok;
@@ -498,17 +547,19 @@ if (config.SCRUPLE_ENABLED) {
       reportWalletReady(false, error.message);
     } finally { maintenanceRunning = false; }
   }
-  maintainScrupleWallet();
-  setInterval(maintainScrupleWallet, S.pollMs).unref();
+  mayStart.then(() => {
+    maintainScrupleWallet();
+    setInterval(maintainScrupleWallet, S.pollMs).unref();
+  });
 }
 
 // ==================== START ====================
 
-server.listen(config.PORT, () => {
+mayStart.then(() => server.listen(config.PORT, () => {
   console.log(`🃏 SatoshiStacks server running on port ${config.PORT}`);
   console.log(`WebSocket ready for connections`);
   nostr.publishStartupEvents();
-});
+}));
 
 // ==================== SHUTDOWN ====================
 

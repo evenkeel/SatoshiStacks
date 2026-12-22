@@ -12,6 +12,15 @@
 # database, the manifest and the PM2 and Nginx configuration, switches PM2 to
 # the new release, waits for the wallet to report ready, and goes back to the
 # previous release by itself if it does not. Only then does it touch Nginx.
+#
+# Ecash: when the house ecash wallet exists (create-scruple-ecash-wallet.sh),
+# the release is started with ecash on, against the mint named below.
+#
+# RESET_BREAKER=1 /root/scruple-go-live.sh <sha> also resets the circuit breaker
+# once the new release answers. Only for a breaker whose cause the operator has
+# already fixed and that the running release cannot see fixed (the house ecash
+# wallet was stocked, which only an ecash release counts). If the site is still
+# short, the breaker trips again and this script goes back by itself.
 set -euo pipefail
 umask 027
 
@@ -27,6 +36,12 @@ COOKIE=/var/lib/scruple/mainnet/.cookie
 TELLER=/opt/scruple-teller/scruple-teller
 NGINX_SITE=/etc/nginx/sites-available/satoshistacks
 TABLE_ROUTE=silo1m
+ECASH_TELLER=/opt/scruple-ecash-teller/scruple-ecash-teller
+ECASH_WALLET=/var/lib/satoshistacks/scruple/ecash-wallet
+ECASH_PASSFILE=/root/scruple-ecash-wallet.passphrase
+ECASH_KEYFILE=/root/scruple-ecash-note.key
+ECASH_MINT=https://scruple.grownostr.org
+ECASH_FEDERATION=927995125a1100a2e1ee6d56d048632008d18a52911047bec85b2f7ffbf0f9f5
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 BACKUP=/var/backups/satoshistacks/release-$STAMP
 
@@ -59,6 +74,18 @@ PY
 runuser -u "$APP_USER" -- env -i PATH=/usr/local/bin:/usr/bin:/bin SCRUPLE_PASSPHRASE="$(cat "$PASSFILE")" \
   "$TELLER" addresses --wallet "$WALLET" --network mainnet | grep -q '"ok":true' || fail "the signing helper cannot open the hot wallet as $APP_USER"
 say "the signing helper opens the hot wallet"
+# Ecash, where its wallet has been made: the helper must open it as the app's user.
+ECASH=0
+if [ -f "$ECASH_WALLET/wallet.json" ]; then
+  [ -x "$ECASH_TELLER" ] || fail "the ecash helper is not installed"
+  [ -s "$ECASH_PASSFILE" ] && [ -s "$ECASH_KEYFILE" ] || fail "the ecash passphrase or note key file is missing"
+  grep -q SCRUPLE_ECASH_ENABLED "$REL/packages/backend/config.js" || fail "release $REL does not know ecash"
+  runuser -u "$APP_USER" -- env -i PATH=/usr/local/bin:/usr/bin:/bin SCRUPLE_ECASH_PASSPHRASE="$(cat "$ECASH_PASSFILE")" \
+    "$ECASH_TELLER" balance --network mainnet --mint "$ECASH_MINT" --federation "$ECASH_FEDERATION" --wallet-dir "$ECASH_WALLET" \
+    | grep -q '"ok":true' || fail "the ecash helper cannot open the house ecash wallet as $APP_USER (or the mint does not answer)"
+  ECASH=1
+  say "the ecash helper opens the house ecash wallet"
+fi
 # Nobody may be seated or in a hand.
 TABLES=$(curl -fsS -m 10 http://127.0.0.1:3001/api/tables) || fail "the running site does not answer"
 python3 - "$TABLES" <<'PY' || fail "players are seated or a hand is running; try again later"
@@ -97,6 +124,19 @@ if ! grep -q '^SCRUPLE_NETWORK=' "$ENVFILE"; then
     echo "SCRUPLE_WALLET_PATH=$WALLET"
     echo "SCRUPLE_TELLER_PATH=$TELLER"
     printf 'SCRUPLE_PASSPHRASE=%s\n' "$(cat "$PASSFILE")"
+  } >> "$ENVFILE"
+fi
+if [ "$ECASH" -eq 1 ] && ! grep -q '^SCRUPLE_ECASH_ENABLED=' "$ENVFILE"; then
+  {
+    echo
+    echo "# ==================== SCRUPLE ECASH (added $STAMP) ===================="
+    echo "SCRUPLE_ECASH_ENABLED=true"
+    echo "SCRUPLE_ECASH_MINT_URL=$ECASH_MINT"
+    echo "SCRUPLE_ECASH_FEDERATION_ID=$ECASH_FEDERATION"
+    echo "SCRUPLE_ECASH_WALLET_DIR=$ECASH_WALLET"
+    echo "SCRUPLE_ECASH_TELLER_PATH=$ECASH_TELLER"
+    printf 'SCRUPLE_ECASH_PASSPHRASE=%s\n' "$(cat "$ECASH_PASSFILE")"
+    printf 'SCRUPLE_ECASH_NOTE_KEY=%s\n' "$(cat "$ECASH_KEYFILE")"
   } >> "$ENVFILE"
 fi
 chown root:"$APP_USER" "$ENVFILE"; chmod 640 "$ENVFILE"
@@ -146,9 +186,16 @@ PY
 pm2 delete satoshistacks >/dev/null
 pm2 start "$BACKUP/new.config.json" >/dev/null || rollback "PM2 could not start the new release"
 READY=0
+RESET_DONE=0
 for _ in $(seq 1 45); do
   sleep 2
   HEALTH=$(curl -s -m 5 http://127.0.0.1:3001/health || true)
+  # Asked for by the operator (see the top of this file): reset the breaker once,
+  # as soon as the new release answers. Its own checks decide whether it stays clear.
+  if [ "${RESET_BREAKER:-0}" = 1 ] && [ "$RESET_DONE" -eq 0 ] && [ -n "$HEALTH" ]; then
+    curl -fsS -m 10 -X POST -H "x-admin-token: $(grep '^ADMIN_TOKEN=' "$ENVFILE" | cut -d= -f2-)" http://127.0.0.1:3001/api/admin/breaker/reset >/dev/null \
+      && { RESET_DONE=1; say "circuit breaker reset, as asked"; }
+  fi
   if echo "$HEALTH" | grep -q '"ok":true' && echo "$HEALTH" | grep -q '"walletReady":true'; then READY=1; break; fi
 done
 if [ "$READY" -ne 1 ]; then

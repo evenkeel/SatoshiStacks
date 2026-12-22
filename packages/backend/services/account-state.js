@@ -21,7 +21,7 @@ function accountIdentity(db, userId) {
   return { npub, name: player?.nostr_name || null, nip05: claim ? `${claim}@satoshistacks.com` : null, picture, pubkey: userId };
 }
 
-function accountState({ db, config, games, payments, accountPayments = payments, userId, tableId, watchOnly = false }) {
+function accountState({ db, config, games, payments, accountPayments = payments, ecashPayments = null, userId, tableId, watchOnly = false }) {
   const realMoney = config.isRealMoney(tableId);
   const currency = config.MONEY_CURRENCY || 'sats';
   const rail = currency === 'grains' ? 'scruple' : 'lightning';
@@ -53,7 +53,8 @@ function accountState({ db, config, games, payments, accountPayments = payments,
     state.payments = db.db.prepare(`SELECT l.payment_hash, l.amount_sats, l.status, l.created_at, l.settled_at,
         w.address, w.txid, w.net_grains AS netGrains, w.fee_charge_grains AS feeGrains
       FROM ${ledger} l LEFT JOIN xsl_withdrawal_txs w ON w.ledger_id = l.id
-      WHERE l.user_id=? AND l.direction='withdrawal' ORDER BY l.id DESC LIMIT 20`).all(userId);
+      WHERE l.user_id=? AND l.direction='withdrawal'${ecashPayments ? ' AND l.id NOT IN (SELECT ledger_id FROM xsl_ecash_withdrawals)' : ''}
+      ORDER BY l.id DESC LIMIT 20`).all(userId);
     state.deposits = [];
     state.scruple = {
       network: S.network,
@@ -74,6 +75,17 @@ function accountState({ db, config, games, payments, accountPayments = payments,
       maxWithdrawalGrains: S.maxWithdrawalGrains,
       withdrawalConfirmations: S.withdrawalConfirmations,
     };
+    // Only with SCRUPLE_ECASH_ENABLED: the ecash limits and this player's own
+    // withdrawal notes. An uncollected note is listed with the note itself, so
+    // a closed tab or a lost clipboard never loses it. `onchain` tells the page
+    // whether the on-chain deposit address and withdrawal form exist at all.
+    if (ecashPayments) {
+      state.scruple.onchain = config.SCRUPLE_ONCHAIN_ENABLED !== false;
+      const live = realMoney && !!payments;
+      const limits = ecashPayments.limits();
+      state.ecash = { ...limits, depositsEnabled: live && limits.depositsEnabled, withdrawalsEnabled: live && limits.withdrawalsEnabled,
+        notes: ecashPayments.playerNotes(userId) };
+    }
     return state;
   }
   state.payments = db.db.prepare(`SELECT payment_hash,amount_sats,status,created_at,settled_at

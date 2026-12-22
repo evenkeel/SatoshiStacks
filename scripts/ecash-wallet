@@ -1,0 +1,12 @@
+#!/bin/sh
+# A player's wallet for the local ecash site (real grains, keep it small). Works in a terminal that
+# has no `node` on its path: it finds Node 24 itself.
+#   scripts/ecash-wallet balance
+#   scripts/ecash-wallet receive "scashA..."      (the note from the site's withdrawal screen)
+#   scripts/ecash-wallet send --amount 25000      (makes a note to deposit)
+here=$(cd "$(dirname "$0")" && pwd)
+for node in /opt/homebrew/opt/node@24/bin/node /usr/local/opt/node@24/bin/node "$(command -v node 2>/dev/null)"; do
+  [ -n "$node" ] && [ -x "$node" ] && exec "$node" "$here/run-local-ecash.cjs" wallet "$@"
+done
+echo "Node 24 was not found. Install it (see .nvmrc) and try again." >&2
+exit 1

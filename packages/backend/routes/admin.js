@@ -196,6 +196,9 @@ router.get('/tables', (req, res) => {
  */
 let paymentsRef = null;
 router.setPayments = (p) => { paymentsRef = p; };
+// Only with SCRUPLE_ECASH_ENABLED (services/scruple-ecash-payments.js).
+let ecashRef = null;
+router.setEcash = (e) => { ecashRef = e; };
 
 router.get('/wallet', (req, res) => {
   try {
@@ -312,6 +315,16 @@ router.get('/money', (req, res) => {
       status: paymentsRef?.status ? paymentsRef.status() : null,
       books: paymentsRef ? paymentsRef.booksReport() : null,
       rake,
+      // Ecash at the cashier: what the house holds as ecash, the notes made for
+      // players that nobody has collected yet, and what the mint has charged.
+      ...(ecashRef ? { ecash: {
+        ...ecashRef.report(),
+        onchain: config.SCRUPLE_ONCHAIN_ENABLED !== false,
+        mintUrl: config.SCRUPLE_ECASH.mintUrl,
+        federationId: config.SCRUPLE_ECASH.federationId,
+        recentDeposits: all('SELECT id, user_id, amount, received, fee, state, last_error, created_at, updated_at, substr(note_key,1,12) AS note FROM xsl_ecash_deposits ORDER BY id DESC LIMIT 25'),
+        recentWithdrawals: all('SELECT ledger_id AS id, user_id, amount, fee, state, last_error, created_at, issued_at, collected_at FROM xsl_ecash_withdrawals ORDER BY ledger_id DESC LIMIT 25'),
+      } } : {}),
       counts: {
         accountsWithBalance: one(`SELECT COUNT(DISTINCT user_id) AS n FROM ${T.credits} WHERE amount_sats>0`).n,
         depositAddresses: scrupleMode ? one('SELECT COUNT(*) AS n FROM xsl_deposit_addresses').n : 0,
@@ -337,7 +350,7 @@ router.get('/money', (req, res) => {
         WHERE direction='deposit' ORDER BY id DESC LIMIT 50`),
       withdrawals: scrupleMode
         ? all(`SELECT l.id, l.user_id, l.amount_sats, l.status, l.created_at, l.settled_at,
-            w.address, w.net_grains, w.fee_charge_grains, w.network_fee_grains, w.txid, w.confirmed_height, w.last_error
+            w.address, w.net_grains, w.fee_charge_grains, w.network_fee_grains, w.txid, w.confirmed_height, w.last_error${ecashRef ? ',\n            EXISTS(SELECT 1 FROM xsl_ecash_withdrawals e WHERE e.ledger_id=l.id) AS ecash' : ''}
             FROM ${T.ledger} l LEFT JOIN xsl_withdrawal_txs w ON w.ledger_id=l.id
             WHERE l.direction='withdrawal' ORDER BY l.id DESC LIMIT 50`)
         : all(`SELECT id, user_id, amount_sats, status, created_at, settled_at FROM ${T.ledger} WHERE direction='withdrawal' ORDER BY id DESC LIMIT 50`),
@@ -459,6 +472,34 @@ router.post('/breaker/reset', (req, res) => {
   } catch (error) {
     console.error('[API] Error resetting breaker:', error);
     res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * POST /api/admin/house/ecash-withdrawal — the owner takes spare house money
+ * out as an ecash note. Never more than the spare, less the fee reserve; the
+ * ecash service decides and records it. { amount, requestId } → the note.
+ * The note is money: it is returned to the admin page and never logged.
+ */
+router.post('/house/ecash-withdrawal', async (req, res) => {
+  try {
+    if (!ecashRef) return res.status(503).json({ success: false, error: 'Ecash is not running on this site' });
+    const withdrawal = await ecashRef.requestHouseWithdrawal({ amount: req.body?.amount, requestId: req.body?.requestId });
+    res.set('Cache-Control', 'no-store').json({ success: true, withdrawal });
+  } catch (error) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * POST /api/admin/house/ecash-note — show an uncollected owner note again.
+ */
+router.post('/house/ecash-note', (req, res) => {
+  try {
+    if (!ecashRef) return res.status(503).json({ success: false, error: 'Ecash is not running on this site' });
+    res.set('Cache-Control', 'no-store').json({ success: true, withdrawal: ecashRef.houseNote(req.body?.requestId) });
+  } catch (error) {
+    res.status(400).json({ success: false, error: error.message });
   }
 });
 

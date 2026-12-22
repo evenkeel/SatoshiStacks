@@ -101,12 +101,62 @@ const SCRUPLE = {
 const GRAINS_PER_SCRUPLE = 100000000;
 const SCRUPLE_DUST_GRAINS = 5000;
 
+// ==================== SCRUPLE ECASH (cashier only) ====================
+// A second way in and out of the same Scruple account: the player hands in an
+// ecash note to deposit, and is handed one to withdraw. Off by default; with it
+// off nothing below is read. The mint must be on this instance's own network
+// (SCRUPLE_NETWORK): the server asks it at start-up and refuses to run otherwise.
+const SCRUPLE_ECASH_ENABLED = process.env.SCRUPLE_ECASH_ENABLED === 'true';
+// A site may run with ecash as its only rail (the local try-out copy does): no node,
+// no hot wallet, no on-chain addresses. Default on, so nothing changes unless set.
+const SCRUPLE_ONCHAIN_ENABLED = process.env.SCRUPLE_ONCHAIN_ENABLED !== 'false';
+const SCRUPLE_ECASH = {
+  mintUrl: process.env.SCRUPLE_ECASH_MINT_URL || null,
+  federationId: (process.env.SCRUPLE_ECASH_FEDERATION_ID || '').toLowerCase() || null,
+  walletDir: process.env.SCRUPLE_ECASH_WALLET_DIR || null,     // house ecash wallet folder
+  tellerPath: process.env.SCRUPLE_ECASH_TELLER_PATH || null,   // scruple-ecash-teller binary
+  // 64 hex characters. Encrypts the withdrawal notes kept until they are collected.
+  noteKey: process.env.SCRUPLE_ECASH_NOTE_KEY || null,
+  // The mint takes its swap fee out of every note, so a note must be worth more than that.
+  minDepositGrains: integerSetting('SCRUPLE_ECASH_MIN_DEPOSIT_GRAINS', 1000, 2),
+  minWithdrawalGrains: integerSetting('SCRUPLE_ECASH_MIN_WITHDRAWAL_GRAINS', 1000, 2),
+  maxWithdrawalGrains: integerSetting('SCRUPLE_ECASH_MAX_WITHDRAWAL_GRAINS', 0, 0), // 0 = none
+  // Spare house money the owner cannot take out from the admin page: it stays to
+  // pay the mint's fees, so an owner withdrawal can never leave the site short.
+  houseReserveGrains: integerSetting('SCRUPLE_ECASH_HOUSE_RESERVE_GRAINS', 10000, 0),
+  // How often uncollected notes are checked and unfinished requests retried.
+  pollMs: integerSetting('SCRUPLE_ECASH_POLL_MS', 30000, 500, 600000),
+  tellerTimeoutMs: integerSetting('SCRUPLE_ECASH_TELLER_TIMEOUT_MS', 120000, 1000, 600000),
+};
+
+if (SCRUPLE_ECASH_ENABLED) {
+  const stop = (message) => { console.error(`FATAL: ${message}`); process.exit(1); };
+  if (!SCRUPLE_ENABLED) stop('SCRUPLE_ECASH_ENABLED=true needs SCRUPLE_ENABLED=true: ecash is a way in and out of the Scruple account.');
+  const required = {
+    SCRUPLE_ECASH_MINT_URL: SCRUPLE_ECASH.mintUrl,
+    SCRUPLE_ECASH_FEDERATION_ID: SCRUPLE_ECASH.federationId,
+    SCRUPLE_ECASH_WALLET_DIR: SCRUPLE_ECASH.walletDir,
+    SCRUPLE_ECASH_TELLER_PATH: SCRUPLE_ECASH.tellerPath,
+    SCRUPLE_ECASH_NOTE_KEY: SCRUPLE_ECASH.noteKey,
+  };
+  const missing = Object.entries(required).filter(([, v]) => !v).map(([k]) => k);
+  if (missing.length) stop(`SCRUPLE_ECASH_ENABLED=true but missing ecash config: ${missing.join(', ')}.`);
+  if (!/^https:\/\//.test(SCRUPLE_ECASH.mintUrl)) stop('SCRUPLE_ECASH_MINT_URL must be an https:// address.');
+  if (!/^[0-9a-f]{64}$/.test(SCRUPLE_ECASH.federationId)) stop('SCRUPLE_ECASH_FEDERATION_ID must be 64 hex characters.');
+  if (!/^[0-9a-fA-F]{64}$/.test(SCRUPLE_ECASH.noteKey)) stop('SCRUPLE_ECASH_NOTE_KEY must be 64 hex characters (32 random bytes).');
+}
+if (SCRUPLE_ENABLED && !SCRUPLE_ONCHAIN_ENABLED && !SCRUPLE_ECASH_ENABLED) {
+  console.error('FATAL: SCRUPLE_ONCHAIN_ENABLED=false leaves no way to deposit unless SCRUPLE_ECASH_ENABLED=true.');
+  process.exit(1);
+}
+
 if (SCRUPLE_ENABLED) {
   if (REALMONEY_ENABLED) {
     console.error('FATAL: SCRUPLE_ENABLED and REALMONEY_ENABLED cannot both be true. The site keeps one real-money ledger at a time.');
     process.exit(1);
   }
-  const required = {
+  // The node and hot wallet are only needed while the on-chain rail is on.
+  const required = !SCRUPLE_ONCHAIN_ENABLED ? {} : {
     SCRUPLE_COOKIE_FILE: SCRUPLE.cookieFile,
     SCRUPLE_WALLET_PATH: SCRUPLE.walletPath,
     SCRUPLE_TELLER_PATH: SCRUPLE.tellerPath,
@@ -180,6 +230,9 @@ module.exports = {
   SCRUPLE,
   GRAINS_PER_SCRUPLE,
   SCRUPLE_DUST_GRAINS,
+  SCRUPLE_ECASH_ENABLED,
+  SCRUPLE_ONCHAIN_ENABLED,
+  SCRUPLE_ECASH,
   // The one currency this process holds real money in: 'grains' (Scruple),
   // 'sats' (Lightning) or null (every table is play money).
   MONEY_CURRENCY: SCRUPLE_ENABLED ? 'grains' : REALMONEY_ENABLED ? 'sats' : null,

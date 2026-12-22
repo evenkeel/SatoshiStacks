@@ -412,7 +412,7 @@
 
         const stat = (value, label) => `<div class="stat-card"><span class="stat-value" style="font-size:24px">${value}</span><span class="stat-label">${label}</span></div>`;
         document.getElementById('moneyStats').innerHTML = [
-          stat(amount(s.walletGrains ?? 0), 'In the hot wallet'),
+          stat(amount(s.walletGrains ?? 0), m.ecash ? (m.ecash.onchain ? 'In the hot wallet and as ecash' : 'Held as ecash') : 'In the hot wallet'),
           stat(amount(s.owedGrains ?? (b ? b.owed : 0)), 'Owed to players'),
           stat(amount(s.surplusGrains ?? 0), 'Spare (yours)'),
           stat(amount(m.rake ? m.rake.totalGrains : 0), 'Rake earned, all time'),
@@ -440,11 +440,55 @@
             <dt>Difference</dt><dd class="${b.differenceSats === 0 ? 'up' : 'down'}">${amount(b.differenceSats)}${b.differenceSats === 0 ? ' ✓' : ''}</dd>
           </dl>`;
 
+        // Ecash, on a site that offers it.
+        const e = m.ecash;
+        document.getElementById('ecashCard').hidden = !e;
+        if (e) {
+          const count = (n, word) => `${Number(n) || 0} ${word}${Number(n) === 1 ? '' : 's'}`;
+          const bad = n => (Number(n) ? 'down' : '');
+          document.getElementById('ecashBox').innerHTML = `
+            <dl class="money-list">
+              <dt>Mint</dt><dd>${esc(e.mintUrl)} <span class="mono" title="${esc(e.federationId)}">(${shortId(e.federationId)})</span>, status <span class="${e.mintStatus === 'ACTIVE' ? 'up' : 'down'}">${esc(e.mintStatus || 'not read yet')}</span></dd>
+              <dt>House ecash balance</dt><dd>${e.houseGrains === null ? 'not read yet' : amount(e.houseGrains)}${e.readAt ? ` <small>(read ${esc(new Date(e.readAt).toLocaleTimeString())})</small>` : ''}</dd>
+              <dt>Uncollected notes</dt><dd>${amount(e.uncollected.grains)} in ${count(e.uncollected.count, 'note')}${e.uncollected.oldestIssuedAt ? `, oldest from ${esc(when(e.uncollected.oldestIssuedAt))}` : ''}</dd>
+              <dt>Counted as wallet</dt><dd>${e.walletGrains === null ? 'not read yet' : amount(e.walletGrains)} <small>(balance plus uncollected notes)</small></dd>
+              <dt>Deposited as ecash</dt><dd>${amount(e.deposits.grains)} in ${count(e.deposits.count, 'deposit')}</dd>
+              <dt>Withdrawn as ecash</dt><dd>${amount(e.withdrawals.grains)} in ${count(e.withdrawals.count, 'note')}</dd>
+              <dt>Swap fees paid</dt><dd>${amount(e.swapFeesPaidGrains)}</dd>
+              <dt>Deposits still pending</dt><dd class="${bad(e.pendingDeposits.count)}">${count(e.pendingDeposits.count, 'deposit')}${e.pendingDeposits.count ? `, ${amount(e.pendingDeposits.grains)}` : ''}</dd>
+              <dt>Withdrawals waiting for a note</dt><dd class="${bad(e.waitingWithdrawals.count)}">${count(e.waitingWithdrawals.count, 'withdrawal')}${e.waitingWithdrawals.count ? `, ${amount(e.waitingWithdrawals.grains)}` : ''}</dd>
+              <dt>Needs your review</dt><dd class="${bad(e.review.count + e.lostSends)}">${count(e.review.count, 'withdrawal')}${e.review.count ? `, ${amount(e.review.grains)}` : ''}${e.lostSends ? `; the helper reports ${count(e.lostSends, 'lost note')}` : ''}</dd>
+            </dl>
+            <details style="margin-top:14px"><summary>Latest ecash deposits</summary>${e.recentDeposits.length ? `<table><thead><tr><th>#</th><th>When</th><th>Player</th><th>Amount</th><th>Fee</th><th>State</th><th>Note</th></tr></thead><tbody>${e.recentDeposits.map(d => `<tr>
+              <td>${Number(d.id)}</td><td>${esc(when(d.created_at))}</td><td>${who(d.user_id)}</td><td>${amount(d.amount)}</td><td>${d.fee === null ? '' : amount(d.fee)}</td>
+              <td class="${d.state === 'DONE' ? '' : 'down'}">${esc(d.state)}${d.last_error ? `<br><small>${esc(d.last_error)}</small>` : ''}</td><td class="mono">${esc(d.note)}…</td></tr>`).join('')}</tbody></table>` : '<div class="empty-state">None yet</div>'}</details>
+            <details style="margin-top:8px"><summary>Latest ecash withdrawals</summary>${e.recentWithdrawals.length ? `<table><thead><tr><th>#</th><th>When</th><th>Player</th><th>Amount</th><th>Fee</th><th>State</th><th>Collected</th></tr></thead><tbody>${e.recentWithdrawals.map(w => `<tr>
+              <td>${Number(w.id)}</td><td>${esc(when(w.created_at))}</td><td>${who(w.user_id)}</td><td>${amount(w.amount)}</td><td>${w.fee === null ? '' : amount(w.fee)}</td>
+              <td class="${['UNCLAIMED', 'COLLECTED'].includes(w.state) ? '' : 'down'}">${esc(w.state)}${w.last_error ? `<br><small>${esc(w.last_error)}</small>` : ''}</td><td>${esc(when(w.collected_at))}</td></tr>`).join('')}</tbody></table>` : '<div class="empty-state">None yet</div>'}</details>`;
+        }
+
+        // The owner's own withdrawals of spare house money. Only the numbers and
+        // the list are redrawn here: an amount being typed, or a note on show, stays.
+        document.getElementById('ownerCard').hidden = !(e && e.house);
+        if (e && e.house) {
+          const h = e.house;
+          document.getElementById('ownerNumbers').innerHTML = `
+            <dt>Spare right now</dt><dd>${h.spareGrains === null ? 'not known yet' : amount(h.spareGrains)}</dd>
+            <dt>Kept back for mint fees</dt><dd>${amount(h.reserveGrains)}</dd>
+            <dt>You can take out</dt><dd class="${h.availableGrains > 0 ? 'up' : ''}">${amount(h.availableGrains)}${h.reason ? ` <small>(${esc(h.reason)})</small>` : ''}</dd>
+            <dt>Taken out so far</dt><dd>${amount(h.taken.grains)} in ${Number(h.taken.count) || 0} note${Number(h.taken.count) === 1 ? '' : 's'}</dd>`;
+          const labels = { preparing: 'Being prepared', ready: 'Ready: not imported yet', collected: 'Imported by a wallet', failed: 'Not made (nothing left the wallet)', review: 'Needs a manual check' };
+          document.getElementById('ownerList').innerHTML = h.withdrawals.length ? `<table><thead><tr><th>#</th><th>When</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody>${h.withdrawals.map(w => `<tr>
+            <td>${Number(w.id)}</td><td>${esc(when(w.createdAt))}</td><td>${amount(w.amountGrains)}</td>
+            <td class="${['ready', 'collected'].includes(w.status) ? '' : 'down'}">${esc(labels[w.status] || w.status)}${w.lastError ? `<br><small>${esc(w.lastError)}</small>` : ''}</td>
+            <td>${w.status === 'ready' ? `<button class="btn btn-view" data-action="owner-show-note" data-request="${esc(w.requestId)}">Show note</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '';
+        }
+
         const tx = t => t ? `<span class="mono" title="${esc(t)}">${shortId(t)}</span>` : '<span style="color:var(--text-dim)">not signed yet</span>';
         document.getElementById('withdrawalsTable').innerHTML = m.withdrawals.length ? m.withdrawals.map(w => `<tr>
           <td>${Number(w.id)}</td><td>${esc(when(w.created_at))}</td><td>${who(w.user_id)}</td><td>${amount(w.amount_sats)}</td>
           <td>${esc(w.status)}${w.last_error ? `<br><small class="down">${esc(w.last_error)}</small>` : ''}</td>
-          <td class="mono" title="${esc(w.address || '')}">${shortId(w.address)}</td><td>${tx(w.txid)}</td></tr>`).join('')
+          <td class="mono" title="${esc(w.address || '')}">${w.ecash ? 'ecash note' : shortId(w.address)}</td><td>${w.ecash ? '' : tx(w.txid)}</td></tr>`).join('')
           : '<tr><td colspan="7" class="empty-state">No withdrawals yet</td></tr>';
         document.getElementById('depositsTable').innerHTML = m.deposits.length ? m.deposits.map(d => `<tr>
           <td>${Number(d.id)}</td><td>${esc(when(d.created_at))}</td><td>${who(d.user_id)}</td><td>${amount(d.amount_sats)}</td>
@@ -487,6 +531,59 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.success === false) alert(data.error || 'Could not change it.');
       loadSite();
+    }
+
+    // ---- The owner's spare, taken out as an ecash note --------------------------
+    // The request id is kept until the server has answered, so pressing the
+    // button again after a lost connection asks for the same note, not a second one.
+    let ownerRequest = null;
+    function showOwnerNote(w) {
+      const box = document.getElementById('ownerResult');
+      if (!w.note) {
+        box.innerHTML = `<div class="money-banner ${w.status === 'collected' ? 'good' : 'bad'}">${w.status === 'collected' ? 'That note has already been imported by a wallet.'
+          : w.status === 'preparing' ? 'The note is still being prepared. It appears in the list below within a minute.'
+          : `No note was made${w.lastError ? ` (${esc(w.lastError)})` : ''}.`}</div>`;
+        return;
+      }
+      box.innerHTML = `<div class="owner-note"><p><b>${amount(w.amountGrains)}</b> as an ecash note. Import it into your Scruple wallet: your wallet receives the full amount.</p>
+        <textarea id="ownerNoteText" readonly></textarea>
+        <p><button class="btn btn-search" data-action="owner-copy-note">Copy note</button> <button class="btn btn-view" data-action="owner-hide-note">Hide</button></p>
+        <p class="money-note">This note is money: whoever imports it first has it. It stays listed below, and can be shown again, until a wallet has imported it.</p></div>`;
+      document.getElementById('ownerNoteText').value = w.note;
+    }
+    async function ownerWithdraw() {
+      const input = document.getElementById('ownerAmount');
+      const grains = Number(String(input.value).replace(/[\s,]/g, ''));
+      if (!Number.isSafeInteger(grains) || grains <= 0) { alert('Enter a whole number of grains.'); return; }
+      if (!confirm(`Take ${grains.toLocaleString('en-US')} grains out of the site as an ecash note?\n\nIt comes out of your spare, never out of what players are owed.`)) return;
+      if (!ownerRequest || ownerRequest.grains !== grains) {
+        const bytes = crypto.getRandomValues(new Uint8Array(16));
+        ownerRequest = { grains, id: `owner-${Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')}` };
+      }
+      const box = document.getElementById('ownerResult');
+      box.innerHTML = '<div class="money-note">Making your note. This takes a few seconds…</div>';
+      try {
+        const res = await adminFetch('/api/admin/house/ecash-withdrawal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: grains, requestId: ownerRequest.id }) });
+        const data = await res.json();
+        if (!res.ok || !data.success) { ownerRequest = null; box.innerHTML = `<div class="money-banner bad">${esc(data.error || 'It could not be done.')}</div>`; return; }
+        ownerRequest = null;
+        input.value = '';
+        showOwnerNote(data.withdrawal);
+      } catch (error) {
+        box.innerHTML = '<div class="money-banner bad">The server did not answer. Press the button again with the same amount: you will get the same note, never a second one.</div>';
+      }
+      loadMoney();
+    }
+    async function ownerShowNote(requestId) {
+      const res = await adminFetch('/api/admin/house/ecash-note', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requestId }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) { alert(data.error || 'Could not show the note.'); return; }
+      showOwnerNote(data.withdrawal);
+    }
+    async function ownerCopyNote() {
+      const text = document.getElementById('ownerNoteText');
+      if (!text) return;
+      try { await navigator.clipboard.writeText(text.value); } catch (_) { text.select(); document.execCommand('copy'); }
     }
 
     async function resetBreaker() {
@@ -583,6 +680,10 @@
       else if (action === 'view-hands') viewPlayerHands(btn.dataset.userid);
       else if (action === 'unban-ip') unbanIpFunction(btn.dataset.ip);
       else if (action === 'reset-breaker') resetBreaker();
+      else if (action === 'owner-withdraw') ownerWithdraw();
+      else if (action === 'owner-show-note') ownerShowNote(btn.dataset.request);
+      else if (action === 'owner-copy-note') ownerCopyNote();
+      else if (action === 'owner-hide-note') document.getElementById('ownerResult').innerHTML = '';
       else if (action === 'site-close') setSiteClosed(true);
       else if (action === 'site-open') setSiteClosed(false);
       else if (action === 'search-accounts') searchAccounts();

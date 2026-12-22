@@ -81,3 +81,10 @@ integration/
 
 # Scruple teller build output
 tools/scruple-teller/target/
+
+# Ecash helper build output, and the local testnet instance (its database and
+# wallets hold seeds: never commit them)
+tools/scruple-ecash-teller/target/
+.testnet/
+# The local copy on the real mint: database, house and player ecash wallets, keys.
+.ecash-local/

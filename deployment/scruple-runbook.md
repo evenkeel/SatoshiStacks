@@ -265,9 +265,54 @@ Set `ALERT_NTFY_URL` or `ALERT_NOSTR_NPUB`. Without one, alerts only reach the l
 7. **Float and first deposit.** Send the float, then make one small deposit and
    one small withdrawal yourself before telling anyone.
 
-Back up the wallet file and the database together. A database restored from
+Back up the wallet file and the database together. The nightly job
+(`backup-satoshistacks.sh`) does this: it archives the hot wallet file and, on an
+ecash site, the house ecash wallet folder next to each database copy, still
+encrypted. Passphrases are never part of a backup. A database restored from
 before a withdrawal was recorded, used with a wallet that already paid it, will
 believe the grains are still owed.
+
+## Ecash
+
+Ecash is a second way in and out of the same account. It is off unless
+`SCRUPLE_ECASH_ENABLED=true`. It has not been turned on at the live site yet.
+
+- **The mint.** `https://scruple.grownostr.org`, mainnet, 4 of 5 guardians,
+  federation `927995125a1100a2e1ee6d56d048632008d18a52911047bec85b2f7ffbf0f9f5`.
+  At start-up the server asks the mint what it is and refuses to run if the
+  network or federation differ from the settings. Upstream describes the mint
+  and wallet code as experimental and unaudited, so the house ecash wallet
+  should hold only what a day of withdrawals needs.
+- **The helper.** `tools/scruple-ecash-teller`, built for the server's platform
+  on a machine with Rust (`cargo zigbuild --release --target
+  x86_64-unknown-linux-gnu.2.31`; it fetches the pinned upstream code from
+  GitHub) and installed at `/opt/scruple-ecash-teller/`. It is the only program
+  that opens the house ecash wallet.
+- **Settings.** The `SCRUPLE ECASH` block in `packages/backend/.env.example`.
+  Set `SCRUPLE_ECASH_PASSPHRASE` before the wallet is first made, then make it:
+  `scruple-ecash-teller init --network mainnet --mint <url> --federation <id> --wallet-dir <dir>`.
+- **Stocking the house wallet.** Players who deposit on-chain and withdraw
+  ecash are paid from the house ecash wallet, so it needs a float. Ask the mint
+  for an address (`fund-address` with `{"amount": grains}` on stdin, 5,000
+  grains at least), pay it from any wallet, wait one confirmation, then
+  `fund-claim` with `{"quote_id": "..."}`. Only the wallet that asked can claim.
+- **Backups.** The helper never prints the wallet's 24 words. The backup is the
+  wallet folder (the nightly job copies it) together with the passphrase, kept
+  somewhere else.
+- **On the server.** `create-scruple-ecash-wallet.sh` makes the passphrase,
+  the note key and the wallet (as the app's user). `stock-scruple-ecash-wallet.sh`
+  asks the owner for a note and adds it as float; on the owner's Mac,
+  double-clicking `Stock LIVE house wallet.command` runs it over SSH.
+  `scruple-go-live.sh` turns ecash on for a release once the wallet exists.
+- **Taking out your spare.** The admin page's Money tab has "Take out your
+  spare": it pays spare house money (float and rake) out as an ecash note for
+  the owner's own wallet. It never pays more than the spare as the last wallet
+  check found it, less `SCRUPLE_ECASH_HOUSE_RESERVE_GRAINS` (10,000 by default,
+  kept for mint fees), and never more than the house ecash wallet holds. Spare
+  that sits on-chain in the hot wallet cannot be taken out this way. The note
+  stays listed, and can be shown again, until a wallet has imported it.
+- **Trying it first.** `node scripts/run-local-ecash.cjs` runs a local copy on
+  the real mint with ecash as its only rail, everything kept in `.ecash-local/`.
 
 ## When something sticks
 

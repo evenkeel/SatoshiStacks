@@ -62,6 +62,9 @@ function createScruplePayments(deps) {
     onWithdrawalUpdate = () => {},
     alert = (m) => console.error('[Scruple][ALERT]', m),
     now = () => Date.now(),
+    // Only with SCRUPLE_ECASH_ENABLED: { walletGrains(), owns(ledgerId) } from
+    // services/scruple-ecash-payments.js. Absent, nothing below changes.
+    ecash = null,
   } = deps;
 
   const S = () => config.SCRUPLE;
@@ -565,6 +568,10 @@ function createScruplePayments(deps) {
     }
     return { spendable, total };
   }
+  // What the house holds as ecash (its own notes and the uncollected ones made
+  // for players). It backs what players are owed exactly as coins do. Throws
+  // until the ecash wallet has been read, so nothing is judged on a guess.
+  const ecashGrains = () => (ecash ? ecash.walletGrains() : 0);
   const inputKeysOf = id => { try { return JSON.parse(withdrawalTx(id)?.inputs_json || '[]'); } catch (_) { return []; } };
 
   // ======================= ACCOUNT <-> TABLE ==============================
@@ -688,7 +695,8 @@ function createScruplePayments(deps) {
   function signingAllowed(snapshot) {
     if (breaker.tripped) return false;
     const solvency = solvencyReport(snapshot);
-    if (walletView(snapshot).total < solvency.owed) return false;
+    try { if (walletView(snapshot).total + ecashGrains() < solvency.owed) return false; }
+    catch (_) { return false; }
     try { const books = booksReport(); return Math.max(books.differenceSats, books.unbackedAccountSats, 0) === 0; }
     catch (_) { return false; }
   }
@@ -791,6 +799,7 @@ function createScruplePayments(deps) {
   async function advanceWithdrawals(snapshot) {
     const maySign = signingAllowed(snapshot);
     for (const listed of pendingWithdrawalRows()) {
+      if (ecash && ecash.owns(listed.id)) continue; // paid as an ecash note, by the ecash service
       try { await advanceWithdrawal(listed.id, snapshot, maySign); }
       catch (error) { alertOnce(`advance:${listed.id}`, `Scruple withdrawal ${listed.id} could not be processed: ${error.message}`); }
     }
@@ -807,7 +816,7 @@ function createScruplePayments(deps) {
   function solvencyReport(snapshot) {
     // Confirmed coins, plus deposits credited early that are still waiting in
     // the mempool (a missing one is not counted, which is the point).
-    const wallet = walletView(snapshot).total + (snapshot.instantPending || 0);
+    const wallet = walletView(snapshot).total + (snapshot.instantPending || 0) + ecashGrains();
     let paidButUnsettled = 0;
     for (const row of pendingWithdrawalRows()) {
       if (row.status !== 'in_flight') continue;
@@ -898,7 +907,8 @@ function createScruplePayments(deps) {
         reason: breaker.reason || (solvency.ok ? null : solvency.reason) || (books.ok ? null : books.reason) || null,
         height: snapshot.height, walletGrains: solvency.wallet, owedGrains: solvency.owed, surplusGrains: solvency.surplus,
         instantPendingGrains: snapshot.instantPending, instantExposureGrains: instantExposure(), instantMissing: instantMissing(),
-        rakeGrains: db.sumRake(), checkedAt: now() };
+        rakeGrains: db.sumRake(), checkedAt: now(),
+        ...(ecash ? { ecashGrains: ecashGrains() } : {}) };
       return lastStatus;
     });
   }
