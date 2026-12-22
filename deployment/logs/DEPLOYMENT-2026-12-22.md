@@ -60,11 +60,34 @@ still closed. From the public internet: `/health` returns 200.
 Not checked: an ecash deposit or withdrawal on the live site, and the
 collecting-fee change with real grains anywhere.
 
+## Sixteenth release: the owner withdrawal
+
+Deployed 02:24 UTC: commit `b6ebf07a9c8d5999964e36b4b51aff9c2467666f` in
+`/opt/satoshistacks-releases/b6ebf07`, backup
+`/var/backups/satoshistacks/release-20261222T022404Z`; its rollback returns to
+`1dff780`. 561 tests ran on the server first: 558 passed, 3 skipped. It is the
+running release.
+
+The admin page's Money tab has "Take out your spare": spare house money paid
+out as an ecash note, never more than the spare less a 10,000-grain fee
+reserve (see the runbook, "Ecash").
+
+Checked on the server a minute later: health `ok`, wallet 10,511,761, owed
+10,411,112, spare 100,649, books difference 0, breaker clear, no restarts, site
+still closed; the money view offers 90,647 grains to take out. From the public
+internet: `/health` returns 200 and the admin page carries the new card. Before
+release the card was used in a browser on a pretend-money copy (a stand-in
+helper, no mint). Not checked: an owner withdrawal with real grains.
+
 ## Rollback
 
+To the fifteenth release (`1dff780`):
+`pm2 delete satoshistacks && pm2 start /var/backups/satoshistacks/release-20261222T022404Z/rollback.config.json && pm2 save`
+
+To the release before ecash (`081e4fa`):
 `pm2 delete satoshistacks && pm2 start /var/backups/satoshistacks/release-20261222T021002Z/rollback.config.json && pm2 save`
 
-The previous release does not count the house ecash wallet, so it would trip
+That release does not count the house ecash wallet, so it would trip
 its breaker again at once. Going back only makes sense together with a decision
 about the 9,599,989 grains in the house ecash wallet.
 
