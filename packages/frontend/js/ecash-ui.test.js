@@ -135,17 +135,17 @@ test('a ready note can be cancelled from the list and from the note screen; the 
   assert.match(list, /Being cancelled/);
   const screen = ecashNoteHTML({ requestId: 'req-ready', amountGrains: 30000, note: NOTE }, 'testnet', { swapFeeGrains: 1 });
   assert.match(screen, /data-action="cancel-ecash-note" data-request="req-ready">Cancel this withdrawal/);
-  assert.match(screen, /The mint keeps a fee of 1\sgr when your wallet imports it/);
+  assert.match(screen, /The mint charges a 1\sgr processing fee\./);
   const withFee = cashoutHTML(ecashOnly({ ecash: { ...ecash, swapFeeGrains: 1 } }));
-  assert.match(withFee, /The mint keeps a fee of 1\sgr when your wallet imports the note; the site charges nothing/);
+  assert.match(withFee, /It is ready in a few seconds\. The mint charges a 1\sgr processing fee\. Only your available/);
   assert.doesNotMatch(withFee, /there is no fee/);
   // Where the house puts the mint's fee inside the note, the player is told they get the full amount.
   const covered = cashoutHTML(ecashOnly({ ecash: { ...ecash, swapFeeGrains: 1, coversCollectFee: true } }));
   assert.match(covered, /there is no fee: the note also covers what the mint charges your wallet to import it, so you receive the full amount/);
-  assert.doesNotMatch(covered, /The mint keeps a fee/);
+  assert.doesNotMatch(covered, /The mint charges a/);
   const coveredNote = ecashNoteHTML({ requestId: 'req-ready', amountGrains: 30000, collectFeeGrains: 1, note: NOTE }, 'mainnet', { swapFeeGrains: 1 });
   assert.match(coveredNote, /The note holds 1\sgr extra to pay the mint's import fee, so your wallet receives the full 30,000\sgr/);
-  assert.doesNotMatch(coveredNote, /The mint keeps a fee/);
+  assert.doesNotMatch(coveredNote, /The mint charges a/);
 });
 
 test('the waiting screen says how many payments are in front, then goes back to the working line', () => {

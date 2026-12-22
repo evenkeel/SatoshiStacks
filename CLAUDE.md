@@ -28,7 +28,7 @@ A live (currently closed for construction) real-money Scruple poker site with a 
 1. **Don't touch the poker engine** (`poker-game.js`) or the betting path. eCash lives at the cashier only.
 2. **Swap on receipt.** Credit an account only after the mint has accepted the swap of an incoming `scashA` note.
 3. **Idempotency.** Persist a `request_id` before every mint call and reuse it on retry, the same way on-chain withdrawals use `requestId`.
-4. **Integer grains only.** Reuse the existing amount helpers. The house pays the mint's swap fee; players get the full amount.
+4. **Integer grains only.** Reuse the existing amount helpers. The house pays the mint's swap fee on deposits and on making a withdrawal note; the note is for exactly the amount, and the mint's 1-grain fee when the player's wallet imports it is the player's (the screen says so).
 5. **One transaction per money move.** Ledger changes use `db.db.transaction`, like `table-transfers.js`.
 6. **Extend the books and solvency checks**, don't bypass them: the house's ecash balance is part of what backs `owedGrains`.
 7. **Feature flag:** everything sits behind `SCRUPLE_ECASH_ENABLED` (default false). With it off, behaviour and tests are byte-for-byte unchanged.

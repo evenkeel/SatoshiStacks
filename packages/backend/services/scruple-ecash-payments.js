@@ -443,20 +443,13 @@ function createScrupleEcashPayments(deps) {
     if (row.status !== 'reserved' || e.state !== 'RESERVED') return; // REVIEW waits for the operator
     if (!withdrawalsEnabled()) return; // nothing new is sent while payments are paused
 
-    // The player's wallet pays the mint's swap fee when it imports the note. The
-    // house covers that too: the note is made that much bigger, so the wallet
-    // ends up with exactly what left the account. The extra is written down
-    // before the mint is asked, so a retry always asks for the same note.
+    // The note is for exactly what left the account. The mint keeps its swap fee
+    // from the player's wallet when the note is imported, and the page says so.
+    // (For a while the house made the note that much bigger; a withdrawal that
+    // was already given an extra keeps it, so a retry asks for the same note.)
     let collectFee = e.collect_fee;
     if (collectFee === null) {
-      if (!Number.isSafeInteger(house.swapFeeGrains)) {
-        try { await readHouse(); } catch (_) { /* handled just below */ }
-      }
-      if (!Number.isSafeInteger(house.swapFeeGrains) || house.swapFeeGrains < 0) {
-        alertOnce(`fee:${id}`, `Ecash withdrawal ${id} is waiting: the mint's swap fee is not known yet. It goes out on its own once the house ecash wallet has been read.`);
-        return; // stays reserved
-      }
-      collectFee = house.swapFeeGrains;
+      collectFee = 0;
       sql.prepare('UPDATE xsl_ecash_withdrawals SET collect_fee=? WHERE ledger_id=? AND collect_fee IS NULL').run(collectFee, id);
     }
     const noteAmount = e.amount + collectFee;
@@ -900,8 +893,8 @@ function createScrupleEcashPayments(deps) {
       swapFeeGrains: Number.isSafeInteger(house.swapFeeGrains) ? house.swapFeeGrains : null,
       // The largest ecash withdrawal the site could pay right now (null: not known yet).
       payableGrains: payableGrains(),
-      // The house adds that fee to every withdrawal note, so the player receives the full amount.
-      coversCollectFee: true };
+      // The note is for the amount withdrawn; the mint's fee comes out of it on import.
+      coversCollectFee: false };
   }
   // The operator's view: what the house holds in ecash, what is still out, and what the mint has cost.
   function report() {
