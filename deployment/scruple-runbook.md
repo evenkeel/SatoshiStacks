@@ -304,6 +304,13 @@ Ecash is a second way in and out of the same account. It is off unless
   asks the owner for a note and adds it as float; on the owner's Mac,
   double-clicking `Stock LIVE house wallet.command` runs it over SSH.
   `scruple-go-live.sh` turns ecash on for a release once the wallet exists.
+- **Taking out your spare.** The admin page's Money tab has "Take out your
+  spare": it pays spare house money (float and rake) out as an ecash note for
+  the owner's own wallet. It never pays more than the spare as the last wallet
+  check found it, less `SCRUPLE_ECASH_HOUSE_RESERVE_GRAINS` (10,000 by default,
+  kept for mint fees), and never more than the house ecash wallet holds. Spare
+  that sits on-chain in the hot wallet cannot be taken out this way. The note
+  stays listed, and can be shown again, until a wallet has imported it.
 - **Trying it first.** `node scripts/run-local-ecash.cjs` runs a local copy on
   the real mint with ecash as its only rail, everything kept in `.ecash-local/`.
 

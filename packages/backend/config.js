@@ -121,6 +121,9 @@ const SCRUPLE_ECASH = {
   minDepositGrains: integerSetting('SCRUPLE_ECASH_MIN_DEPOSIT_GRAINS', 1000, 2),
   minWithdrawalGrains: integerSetting('SCRUPLE_ECASH_MIN_WITHDRAWAL_GRAINS', 1000, 2),
   maxWithdrawalGrains: integerSetting('SCRUPLE_ECASH_MAX_WITHDRAWAL_GRAINS', 0, 0), // 0 = none
+  // Spare house money the owner cannot take out from the admin page: it stays to
+  // pay the mint's fees, so an owner withdrawal can never leave the site short.
+  houseReserveGrains: integerSetting('SCRUPLE_ECASH_HOUSE_RESERVE_GRAINS', 10000, 0),
   // How often uncollected notes are checked and unfinished requests retried.
   pollMs: integerSetting('SCRUPLE_ECASH_POLL_MS', 30000, 500, 600000),
   tellerTimeoutMs: integerSetting('SCRUPLE_ECASH_TELLER_TIMEOUT_MS', 120000, 1000, 600000),

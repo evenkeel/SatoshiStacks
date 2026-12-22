@@ -33,7 +33,7 @@ let requestCounter = 0;
 const rid = () => `request-${String(++requestCounter).padStart(6, '0')}`;
 
 beforeEach(() => {
-  db.db.exec(`DELETE FROM xsl_ecash_deposits; DELETE FROM xsl_ecash_withdrawals;
+  db.db.exec(`DELETE FROM xsl_ecash_deposits; DELETE FROM xsl_ecash_withdrawals; DELETE FROM xsl_house_ecash_withdrawals;
     DELETE FROM xsl_withdrawal_txs; DELETE FROM xsl_deposit_addresses; DELETE FROM xsl_payment_events;
     DELETE FROM xsl_instant_credits; DELETE FROM xsl_rake; DELETE FROM xsl_state;
     DELETE FROM xsl_ledger_entries; DELETE FROM xsl_wallet_credits; DELETE FROM xsl_account_transfers;`);
@@ -714,4 +714,139 @@ test('a place-in-line report that throws never affects the payment', async () =>
   ]);
   assert.deepEqual([a.status, b.status, balance(first), balance(second)], ['ready', 'ready', 15000, 15000]);
   assert.equal(ctx.refunds.length, 0);
+});
+
+// ------------------------------------------------------- the owner's spare
+
+const houseRowOf = requestId => db.db.prepare('SELECT * FROM xsl_house_ecash_withdrawals WHERE request_id=?').get(requestId);
+// A site with a 100,000 float where alice holds 80,000, checked once.
+async function ownerSetup(options) {
+  const ctx = setup(options);
+  await fund(ctx, 'alice', 80000);
+  await ctx.pass();
+  return ctx;
+}
+
+test('the owner can take out the spare, less the fee reserve, as a note worth the full amount', async () => {
+  const ctx = await ownerSetup();
+  // Spare is the 100,000 float less the grain alice's deposit cost; 10,000 stays for fees; a note costs two fees.
+  assert.deepEqual(ctx.ecash.houseAvailable(), { availableGrains: 89997, spareGrains: 99999, reserveGrains: 10000, reason: null });
+  const houseBefore = ctx.mint.house;
+  const taken = await ctx.ecash.requestHouseWithdrawal({ amount: 50000, requestId: 'owner-request-0001' });
+  assert.deepEqual([taken.status, taken.amountGrains, taken.collectFeeGrains], ['ready', 50000, 1]);
+  assert.equal(ctx.mint.noteOf(taken.note).amount, 50001, 'the note also covers the mint fee for importing it');
+  assert.equal(ctx.mint.house, houseBefore - 50002);
+  assert.equal(balance('alice'), 80000, 'no player balance is touched');
+  assert.equal(ctx.ecash.houseAvailable().availableGrains, 39995, 'counted at once, before any new check');
+  ctx.tick(1000);
+  const status = await ctx.pass();
+  assert.deepEqual([status.ok, status.owedGrains, status.surplusGrains], [true, 80000, 49997]);
+  assert.equal(ctx.base.booksReport().differenceSats, 0, 'the books are about players and do not move');
+  const report = ctx.ecash.report();
+  assert.deepEqual([report.house.taken.count, report.house.taken.grains, report.house.availableGrains], [1, 50000, 39995]);
+  assert.deepEqual([report.house.withdrawals[0].status, report.house.withdrawals[0].note], ['ready', null], 'the list never carries the note');
+  assert.equal(report.swapFeesPaidGrains, 3, 'alice\'s deposit, making the owner\'s note, and the fee inside it');
+  assert.equal(JSON.stringify(ctx.alerts).includes('scashA'), false);
+});
+
+test('the owner can never take more than the spare: what players are owed stays covered', async () => {
+  const ctx = await ownerSetup();
+  await assert.rejects(ctx.ecash.requestHouseWithdrawal({ amount: 89998, requestId: 'owner-request-0002' }), /Only 89997 grains can be taken out/);
+  assert.equal(houseRowOf('owner-request-0002'), undefined, 'nothing was recorded');
+  assert.equal(ctx.mint.calls.includes('send'), false, 'the mint was never asked');
+  // Exactly what is available goes through, and the site is still covered afterwards.
+  await ctx.ecash.requestHouseWithdrawal({ amount: 89997, requestId: 'owner-request-0003' });
+  const status = await ctx.pass();
+  assert.deepEqual([status.ok, status.owedGrains, status.surplusGrains], [true, 80000, 10000]);
+  assert.equal(ctx.ecash.houseAvailable().availableGrains, 0);
+  await assert.rejects(ctx.ecash.requestHouseWithdrawal({ amount: 1000, requestId: 'owner-request-0004' }), /Only 0 grains/);
+});
+
+test('with no spare there is nothing to take, however much the wallet holds', async () => {
+  const ctx = setup({ float: 5 });
+  await fund(ctx, 'alice', 80000);
+  await ctx.pass();
+  assert.equal(ctx.ecash.houseAvailable().availableGrains, 0);
+  await assert.rejects(ctx.ecash.requestHouseWithdrawal({ amount: 1000, requestId: 'owner-request-0005' }), /Only 0 grains/);
+});
+
+test('two owner withdrawals in a row: the second sees what the first took, before any new check', async () => {
+  const ctx = await ownerSetup();
+  await ctx.ecash.requestHouseWithdrawal({ amount: 50000, requestId: 'owner-request-0006' });
+  assert.equal(ctx.ecash.houseAvailable().availableGrains, 39995);
+  await assert.rejects(ctx.ecash.requestHouseWithdrawal({ amount: 50000, requestId: 'owner-request-0007' }), /Only 39995 grains/);
+  await ctx.ecash.requestHouseWithdrawal({ amount: 39995, requestId: 'owner-request-0008' });
+  assert.equal((await ctx.pass()).surplusGrains, 10000);
+});
+
+test('repeating an owner request returns the same note and never makes a second one', async () => {
+  const ctx = await ownerSetup();
+  const first = await ctx.ecash.requestHouseWithdrawal({ amount: 20000, requestId: 'owner-request-0009' });
+  const again = await ctx.ecash.requestHouseWithdrawal({ amount: 20000, requestId: 'owner-request-0009' });
+  assert.equal(again.note, first.note);
+  assert.equal(ctx.mint.calls.filter(c => c === 'send').length, 1);
+  assert.equal(ctx.ecash.houseNote('owner-request-0009').note, first.note, 'it can be shown again');
+  await assert.rejects(ctx.ecash.requestHouseWithdrawal({ amount: 30000, requestId: 'owner-request-0009' }), /different amount/);
+  assert.throws(() => ctx.ecash.houseNote('owner-request-none'), /not found/);
+});
+
+test('mint down on an owner withdrawal: it waits, counts against the spare, and goes out later', async () => {
+  const ctx = await ownerSetup();
+  ctx.mint.down = true;
+  const waiting = await ctx.ecash.requestHouseWithdrawal({ amount: 50000, requestId: 'owner-request-0010' });
+  assert.deepEqual([waiting.status, waiting.note], ['preparing', null]);
+  assert.equal(houseRowOf('owner-request-0010').collect_fee, 1, 'the note\'s size is fixed before the mint is asked');
+  assert.equal(ctx.ecash.houseAvailable().availableGrains, 39995, 'already spoken for');
+  ctx.mint.down = false;
+  await ctx.pass();
+  assert.equal(houseRowOf('owner-request-0010').state, 'UNCLAIMED');
+  assert.equal(ctx.mint.noteOf(ctx.ecash.houseNote('owner-request-0010').note).amount, 50001);
+  assert.equal((await ctx.pass()).surplusGrains, 49997);
+});
+
+test('a lost reply on an owner withdrawal: the house pays once and the note is found', async () => {
+  const ctx = await ownerSetup();
+  const houseBefore = ctx.mint.house;
+  ctx.mint.loseNextReply = true;
+  assert.equal((await ctx.ecash.requestHouseWithdrawal({ amount: 50000, requestId: 'owner-request-0011' })).status, 'preparing');
+  await ctx.pass();
+  assert.equal(ctx.ecash.houseNote('owner-request-0011').status, 'ready');
+  assert.equal(ctx.mint.house, houseBefore - 50002, 'paid once');
+  assert.equal((await ctx.pass()).ok, true);
+});
+
+test('once the owner\'s wallet imports the note it is marked collected and our copy is deleted', async () => {
+  const ctx = await ownerSetup();
+  const { note } = await ctx.ecash.requestHouseWithdrawal({ amount: 20000, requestId: 'owner-request-0012' });
+  ctx.mint.collect(note);
+  await ctx.pass();
+  const row = houseRowOf('owner-request-0012');
+  assert.deepEqual([row.state, row.note_enc], ['COLLECTED', null]);
+  assert.deepEqual([ctx.ecash.houseNote('owner-request-0012').status, ctx.ecash.houseNote('owner-request-0012').note], ['collected', null]);
+});
+
+test('nothing can be taken while payments are paused, the wallet is unchecked, or the last check is old', async () => {
+  const fresh = setup();
+  await fund(fresh, 'alice', 80000);
+  await assert.rejects(fresh.ecash.requestHouseWithdrawal({ amount: 1000, requestId: 'owner-request-0013' }), /has not been checked yet/);
+  const ctx = await ownerSetup();
+  ctx.tick(3 * 60 * 1000);
+  await assert.rejects(ctx.ecash.requestHouseWithdrawal({ amount: 1000, requestId: 'owner-request-0014' }), /too old/);
+  await ctx.pass();
+  ctx.base.tripBreaker('test');
+  await assert.rejects(ctx.ecash.requestHouseWithdrawal({ amount: 1000, requestId: 'owner-request-0015' }), /Payments are paused/);
+  ctx.base.resetBreaker();
+  await assert.rejects(ctx.ecash.requestHouseWithdrawal({ amount: 999, requestId: 'owner-request-0016' }), /smallest ecash note is 1000/);
+  await assert.rejects(ctx.ecash.requestHouseWithdrawal({ amount: 1000.5, requestId: 'owner-request-0017' }), /whole number/);
+  await assert.rejects(ctx.ecash.requestHouseWithdrawal({ amount: 1000, requestId: 'x' }), /Invalid request/);
+});
+
+test('an owner note deposited back into the site credits the amount, not the fee inside it', async () => {
+  const ctx = await ownerSetup();
+  const { note } = await ctx.ecash.requestHouseWithdrawal({ amount: 20000, requestId: 'owner-request-0018' });
+  await ctx.ecash.requestDeposit({ userId: 'bob', token: note, requestId: rid() });
+  assert.equal(balance('bob'), 20000);
+  const status = await ctx.pass();
+  assert.deepEqual([status.ok, status.owedGrains], [true, 100000]);
+  assert.equal(houseRowOf('owner-request-0018').state, 'COLLECTED');
 });

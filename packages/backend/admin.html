@@ -113,6 +113,11 @@
     }
     
     .money-note { color: var(--text-dim); font-size: 13px; margin-bottom: 14px; }
+    .owner-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 16px 0 10px; }
+    .owner-form label { color: var(--text-dim); font-size: 13px; }
+    .owner-form input { max-width: 220px; }
+    .owner-note { margin: 12px 0; padding: 12px; border: 1px solid var(--border, #333); border-radius: 8px; }
+    .owner-note textarea { width: 100%; min-height: 90px; font-family: monospace; font-size: 12px; word-break: break-all; background: transparent; color: inherit; border: 1px solid var(--border, #333); border-radius: 6px; padding: 8px; }
     .money-banner { padding: 14px 18px; border-radius: 10px; margin-bottom: 20px; font-weight: 600; }
     .money-banner.good { background: rgba(76, 175, 80, 0.12); border: 1px solid var(--success); }
     .money-banner.bad { background: rgba(244, 67, 54, 0.14); border: 1px solid var(--danger); }
@@ -467,6 +472,18 @@
         <h2>Ecash</h2>
         <p class="money-note">The house ecash wallet backs players' balances beside the hot wallet. A note made for a withdrawal stays owed, and counted, until the player's wallet collects it. The mint keeps a small fee from every swap; the house pays it.</p>
         <div id="ecashBox">Loading...</div>
+      </div>
+      <div class="card" id="ownerCard" hidden>
+        <h2>Take out your spare</h2>
+        <p class="money-note">Spare is what the site holds beyond what players are owed: your float and the rake. You can take it out here as an ecash note to import into your own Scruple wallet. The site never lets you take more than the spare, and it keeps a little back to pay the mint's fees.</p>
+        <dl class="money-list" id="ownerNumbers"></dl>
+        <div class="owner-form">
+          <label for="ownerAmount">Amount in grains</label>
+          <input type="text" id="ownerAmount" inputmode="numeric" autocomplete="off" placeholder="for example 50000">
+          <button class="btn btn-search" data-action="owner-withdraw">Take out as ecash</button>
+        </div>
+        <div id="ownerResult" role="status"></div>
+        <div id="ownerList"></div>
       </div>
       <div class="card">
         <h2>Withdrawals</h2>

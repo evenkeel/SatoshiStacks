@@ -166,7 +166,8 @@ function createScrupleEcashPayments(deps) {
   // A withdrawal note made here holds a little extra for the mint's fee when a
   // wallet imports it. Deposited straight back instead, that extra returns to the
   // house: the account is credited what the withdrawal took out, not a grain more.
-  const ownNoteFee = key => sql.prepare('SELECT collect_fee FROM xsl_ecash_withdrawals WHERE note_key=?').get(key)?.collect_fee || 0;
+  const ownNoteFee = key => (sql.prepare('SELECT collect_fee FROM xsl_ecash_withdrawals WHERE note_key=?').get(key)
+    || sql.prepare('SELECT collect_fee FROM xsl_house_ecash_withdrawals WHERE note_key=?').get(key))?.collect_fee || 0;
   const creditOf = row => row.amount - (row.own_fee || 0);
   const depositSummary = row => ({ status: row.state === 'DONE' ? 'credited' : row.state === 'FAILED' ? 'failed' : 'pending',
     requestId: row.request_id, amountGrains: creditOf(row), feeGrains: 0 });
@@ -523,6 +524,137 @@ function createScrupleEcashPayments(deps) {
     }
   }
 
+  // ======================= THE HOUSE'S OWN MONEY ==========================
+  // The owner takes spare house money out as an ecash note, from the admin page.
+  // Spare is what the site holds beyond what players are owed, as the last full
+  // check found it. An owner withdrawal can take that, less a reserve kept for
+  // the mint's fees, and never more than the house ecash wallet itself holds.
+  // It is nobody's balance, so there is no ledger entry: the wallet holds less,
+  // and the next check sees it. If anything here were ever wrong, that check
+  // trips the breaker, as for any other shortfall.
+  const houseRow = id => sql.prepare('SELECT * FROM xsl_house_ecash_withdrawals WHERE id=?').get(id);
+  const houseReference = row => `h${row.id}-${crypto.createHash('sha256').update(String(row.request_id)).digest('hex').slice(0, 16)}`;
+  const STALE_CHECK_MS = 2 * 60 * 1000;
+
+  function houseAvailable() {
+    const none = reason => ({ availableGrains: 0, spareGrains: null, reserveGrains: E().houseReserveGrains, reason });
+    if (!enabled()) return none('Ecash is switched off.');
+    if (!withdrawalsEnabled()) return none('Payments are paused.');
+    const status = base.status();
+    const fee = house.swapFeeGrains;
+    if (!status.ok || !Number.isSafeInteger(status.surplusGrains) || !Number.isSafeInteger(fee) || house.balance === null) return none('The wallet has not been checked yet.');
+    if (now() - status.checkedAt > STALE_CHECK_MS) return none('The last wallet check is too old.');
+    // Owner withdrawals the last check could not have seen yet: not sent, or sent
+    // after it. One sent in the very same millisecond counts as unseen: the
+    // doubt is settled against the owner, never against the players.
+    const unseen = sql.prepare(`SELECT COALESCE(SUM(amount + collect_fee + COALESCE(fee, ?)),0) AS t FROM xsl_house_ecash_withdrawals
+      WHERE state='RESERVED' OR (state IN ('UNCLAIMED','COLLECTED','REVIEW') AND issued_ms >= ?)`).get(fee, status.checkedAt).t;
+    const notSent = sql.prepare("SELECT COALESCE(SUM(amount + collect_fee + ?),0) AS t FROM xsl_house_ecash_withdrawals WHERE state='RESERVED'").get(fee).t;
+    const spare = status.surplusGrains - unseen;
+    // A note costs its amount, the collecting fee put inside it, and the swap fee for making it.
+    const available = Math.min(spare - E().houseReserveGrains, house.balance - notSent) - 2 * fee;
+    return { availableGrains: Math.max(0, available), spareGrains: spare, reserveGrains: E().houseReserveGrains, reason: null };
+  }
+
+  function publicHouseWithdrawal(id, { withNote = false } = {}) {
+    const h = houseRow(id);
+    if (!h) return null;
+    const status = h.state === 'UNCLAIMED' ? 'ready' : h.state === 'COLLECTED' ? 'collected' : h.state === 'FAILED' ? 'failed' : h.state === 'REVIEW' ? 'review' : 'preparing';
+    let note = null;
+    if (withNote && h.state === 'UNCLAIMED' && h.note_enc) {
+      try { note = unseal(h.note_enc); }
+      catch (_) { alertOnce(`house-unseal:${id}`, `The stored note of owner withdrawal ${id} cannot be decrypted. Was SCRUPLE_ECASH_NOTE_KEY changed?`); }
+    }
+    return { id: h.id, status, requestId: h.request_id, amountGrains: h.amount, collectFeeGrains: h.collect_fee, note,
+      createdAt: h.created_at, collectedAt: h.collected_at, lastError: h.last_error };
+  }
+
+  async function requestHouseWithdrawal({ amount, requestId }) {
+    if (!enabled()) throw new Error('Ecash is switched off');
+    if (typeof requestId !== 'string' || !REQUEST_ID.test(requestId)) throw new Error('Invalid request');
+    amount = Number(amount);
+    if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('Enter a whole number of grains');
+    return exclusive(async () => {
+      // A lost reply must be retryable: the same request never makes a second note.
+      let row = sql.prepare('SELECT * FROM xsl_house_ecash_withdrawals WHERE request_id=?').get(requestId);
+      if (row && row.amount !== amount) throw new Error('This request was already used for a different amount');
+      if (!row) {
+        if (amount < E().minWithdrawalGrains) throw new Error(`The smallest ecash note is ${E().minWithdrawalGrains} grains`);
+        const room = houseAvailable();
+        if (room.reason) throw new Error(`Nothing can be taken out right now: ${room.reason}`);
+        if (amount > room.availableGrains) throw new Error(`Only ${room.availableGrains} grains can be taken out right now (${room.reserveGrains} of the spare is kept for mint fees)`);
+        sql.prepare("INSERT INTO xsl_house_ecash_withdrawals(request_id,amount,collect_fee,state) VALUES(?,?,?,'RESERVED')").run(requestId, amount, house.swapFeeGrains);
+        row = sql.prepare('SELECT * FROM xsl_house_ecash_withdrawals WHERE request_id=?').get(requestId);
+        console.warn(`[Ecash] Owner withdrawal requested: ${amount} grains, request ${short(requestId)}`);
+      }
+      await advanceHouseWithdrawal(row.id);
+      return publicHouseWithdrawal(row.id, { withNote: true });
+    });
+  }
+
+  // Must run inside `exclusive`.
+  async function advanceHouseWithdrawal(id) {
+    const h = houseRow(id);
+    if (!h || h.state !== 'RESERVED') return;
+    if (!withdrawalsEnabled()) return; // nothing new is sent while payments are paused
+    const noteAmount = h.amount + h.collect_fee;
+    const reference = houseReference(h);
+    let sent;
+    try { sent = await ecash.send({ reference, amount: noteAmount }); }
+    catch (error) {
+      const reason = String(error.code || 'error');
+      if (DEFINITIVE_SEND_FAILURES.has(error.code)) {
+        sql.prepare("UPDATE xsl_house_ecash_withdrawals SET state='FAILED', last_error=? WHERE id=? AND state='RESERVED'").run(reason, id);
+        return;
+      }
+      if (error.code === 'SEND_LOST') {
+        sql.prepare("UPDATE xsl_house_ecash_withdrawals SET state='REVIEW', last_error='note lost after the swap', issued_ms=? WHERE id=?").run(now(), id);
+        alert(`Owner withdrawal ${id} (${h.amount} grains): the mint swap finished but the note was lost before it could be stored. Operator review required.`);
+        return;
+      }
+      sql.prepare('UPDATE xsl_house_ecash_withdrawals SET last_error=? WHERE id=?').run(reason, id);
+      alertOnce(`house-send:${id}`, `Owner withdrawal ${id} (${h.amount} grains) could not be sent yet (${reason}): ${error.message}. The same request is retried.`);
+      return; // stays reserved; the same reference is retried
+    }
+    if (typeof sent.token !== 'string' || !sent.token.startsWith('scashA') || sent.amount !== noteAmount
+      || !/^[0-9a-f]{64}$/.test(sent.nullifier || '') || !Number.isSafeInteger(sent.treeId) || !Number.isSafeInteger(sent.fee) || sent.fee < 0) {
+      sql.prepare("UPDATE xsl_house_ecash_withdrawals SET state='REVIEW', last_error='unusable note', issued_ms=? WHERE id=?").run(now(), id);
+      alert(`Owner withdrawal ${id} (${h.amount} grains): the helper answered without a usable note. Operator review required.`);
+      return;
+    }
+    let key = null;
+    try { key = (await ecash.decode(sent.token)).noteKey; } catch (_) { /* the note still pays without it */ }
+    if (!/^[0-9a-f]{64}$/.test(key || '')) key = null;
+    sql.transaction(() => {
+      sql.prepare("UPDATE xsl_house_ecash_withdrawals SET state='UNCLAIMED', note_enc=?, note_key=?, tree_id=?, nullifier=?, fee=?, issued_ms=?, last_error=NULL WHERE id=? AND state='RESERVED'")
+        .run(seal(sent.token), key, sent.treeId, sent.nullifier, sent.fee, now(), id);
+      if (!sent.reused && house.balance !== null) house.balance = Math.max(0, house.balance - sent.amount - sent.fee);
+    })();
+    console.warn(`[Ecash] Owner withdrawal note made: ${h.amount} grains, request ${short(h.request_id)}`);
+    try { await ecash.forget(reference); } catch (_) { /* the helper keeps it, encrypted with the wallet */ }
+  }
+  async function advanceHouseWithdrawals() {
+    for (const r of sql.prepare("SELECT id FROM xsl_house_ecash_withdrawals WHERE state='RESERVED' ORDER BY id").all()) await advanceHouseWithdrawal(r.id);
+  }
+  // Once the owner's wallet has imported a note, our copy of it is deleted.
+  async function markHouseCollected() {
+    const rows = sql.prepare("SELECT id, tree_id, nullifier FROM xsl_house_ecash_withdrawals WHERE state='UNCLAIMED' ORDER BY id").all();
+    for (let i = 0; i < rows.length; i += CHECKSTATE_BATCH) {
+      const batch = rows.slice(i, i + CHECKSTATE_BATCH);
+      const states = await ecash.checkstate(batch.map(r => ({ treeId: r.tree_id, nullifier: r.nullifier })));
+      const spent = new Set(states.filter(s => s.state === 'SPENT' || s.state === 'PRUNED').map(s => `${s.treeId}:${s.nullifier}`));
+      for (const r of batch) {
+        if (spent.has(`${r.tree_id}:${r.nullifier}`)) sql.prepare("UPDATE xsl_house_ecash_withdrawals SET state='COLLECTED', note_enc=NULL, collected_at=? WHERE id=? AND state='UNCLAIMED'").run(nowSec(), r.id);
+      }
+    }
+  }
+  // The note of an owner withdrawal that has not been collected yet, to show it again.
+  function houseNote(requestId) {
+    const row = sql.prepare('SELECT id FROM xsl_house_ecash_withdrawals WHERE request_id=?').get(String(requestId || ''));
+    if (!row) throw new Error('That withdrawal was not found');
+    return publicHouseWithdrawal(row.id, { withNote: true });
+  }
+
   // ---- cancelling an uncollected note ------------------------------------------
   // The player changed their mind before importing the note. The house holds a
   // copy, so it swaps the note back into its own wallet at the mint, exactly as
@@ -658,7 +790,8 @@ function createScrupleEcashPayments(deps) {
         if (house.balance === null) throw new Error(`The house ecash wallet cannot be read: ${error.message}`);
         alertOnce('house', `The house ecash wallet could not be read (${error.message}). Using the last known balance.`);
       }
-      const steps = [['pending deposits', settlePendingDeposits], ['withdrawals', advanceWithdrawals], ['cancelled notes', finishCancels], ['collected notes', markCollected]];
+      const steps = [['pending deposits', settlePendingDeposits], ['withdrawals', advanceWithdrawals], ['owner withdrawals', advanceHouseWithdrawals],
+        ['cancelled notes', finishCancels], ['collected notes', markCollected], ['collected owner notes', markHouseCollected]];
       for (const [name, step] of steps) {
         try { await step(); }
         catch (error) { alertOnce(`step:${name}`, `Ecash maintenance (${name}) failed: ${error.message}`); }
@@ -712,6 +845,7 @@ function createScrupleEcashPayments(deps) {
     const waiting = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS grains FROM xsl_ecash_withdrawals WHERE state='RESERVED'");
     const review = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS grains FROM xsl_ecash_withdrawals WHERE state='REVIEW'");
     const pending = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS grains FROM xsl_ecash_deposits WHERE state='PENDING'");
+    const owner = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS grains, COALESCE(SUM(collect_fee + COALESCE(fee,0)),0) AS fees FROM xsl_house_ecash_withdrawals WHERE state IN ('UNCLAIMED','COLLECTED')");
     return {
       enabled: enabled(), mintStatus: house.status, houseGrains: house.balance, readAt: house.readAt || null,
       uncollected: { count: uncollected.n, grains: uncollected.grains, oldestIssuedAt: uncollected.oldest },
@@ -721,7 +855,10 @@ function createScrupleEcashPayments(deps) {
       pendingDeposits: { count: pending.n, grains: pending.grains },
       waitingWithdrawals: { count: waiting.n, grains: waiting.grains },
       review: { count: review.n, grains: review.grains },
-      swapFeesPaidGrains: deposits.fees + issued.fees + cancelled.fees,
+      swapFeesPaidGrains: deposits.fees + issued.fees + cancelled.fees + owner.fees,
+      // The owner's own withdrawals of spare house money, and what could be taken out now.
+      house: { ...houseAvailable(), taken: { count: owner.n, grains: owner.grains },
+        withdrawals: sql.prepare('SELECT id FROM xsl_house_ecash_withdrawals ORDER BY id DESC LIMIT 25').all().map(r => publicHouseWithdrawal(r.id)) },
       cancelledWithdrawals: { count: cancelled.n, grains: cancelled.grains },
       lostSends: house.lostSends,
     };
@@ -729,6 +866,7 @@ function createScrupleEcashPayments(deps) {
 
   return {
     requestDeposit, previewDeposit, requestWithdrawal, cancelWithdrawal,
+    requestHouseWithdrawal, houseNote, houseAvailable,
     maintain, verifyMint,
     walletGrains, owns,
     playerNotes, limits, report,

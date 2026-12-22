@@ -476,6 +476,34 @@ router.post('/breaker/reset', (req, res) => {
 });
 
 /**
+ * POST /api/admin/house/ecash-withdrawal — the owner takes spare house money
+ * out as an ecash note. Never more than the spare, less the fee reserve; the
+ * ecash service decides and records it. { amount, requestId } → the note.
+ * The note is money: it is returned to the admin page and never logged.
+ */
+router.post('/house/ecash-withdrawal', async (req, res) => {
+  try {
+    if (!ecashRef) return res.status(503).json({ success: false, error: 'Ecash is not running on this site' });
+    const withdrawal = await ecashRef.requestHouseWithdrawal({ amount: req.body?.amount, requestId: req.body?.requestId });
+    res.set('Cache-Control', 'no-store').json({ success: true, withdrawal });
+  } catch (error) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * POST /api/admin/house/ecash-note — show an uncollected owner note again.
+ */
+router.post('/house/ecash-note', (req, res) => {
+  try {
+    if (!ecashRef) return res.status(503).json({ success: false, error: 'Ecash is not running on this site' });
+    res.set('Cache-Control', 'no-store').json({ success: true, withdrawal: ecashRef.houseNote(req.body?.requestId) });
+  } catch (error) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+/**
  * POST /api/admin/ban-ip — ban an IP address directly
  */
 router.post('/ban-ip', validateBody(schemas.adminBanIp), (req, res) => {

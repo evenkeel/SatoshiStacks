@@ -467,6 +467,23 @@
               <td class="${['UNCLAIMED', 'COLLECTED'].includes(w.state) ? '' : 'down'}">${esc(w.state)}${w.last_error ? `<br><small>${esc(w.last_error)}</small>` : ''}</td><td>${esc(when(w.collected_at))}</td></tr>`).join('')}</tbody></table>` : '<div class="empty-state">None yet</div>'}</details>`;
         }
 
+        // The owner's own withdrawals of spare house money. Only the numbers and
+        // the list are redrawn here: an amount being typed, or a note on show, stays.
+        document.getElementById('ownerCard').hidden = !(e && e.house);
+        if (e && e.house) {
+          const h = e.house;
+          document.getElementById('ownerNumbers').innerHTML = `
+            <dt>Spare right now</dt><dd>${h.spareGrains === null ? 'not known yet' : amount(h.spareGrains)}</dd>
+            <dt>Kept back for mint fees</dt><dd>${amount(h.reserveGrains)}</dd>
+            <dt>You can take out</dt><dd class="${h.availableGrains > 0 ? 'up' : ''}">${amount(h.availableGrains)}${h.reason ? ` <small>(${esc(h.reason)})</small>` : ''}</dd>
+            <dt>Taken out so far</dt><dd>${amount(h.taken.grains)} in ${Number(h.taken.count) || 0} note${Number(h.taken.count) === 1 ? '' : 's'}</dd>`;
+          const labels = { preparing: 'Being prepared', ready: 'Ready: not imported yet', collected: 'Imported by a wallet', failed: 'Not made (nothing left the wallet)', review: 'Needs a manual check' };
+          document.getElementById('ownerList').innerHTML = h.withdrawals.length ? `<table><thead><tr><th>#</th><th>When</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody>${h.withdrawals.map(w => `<tr>
+            <td>${Number(w.id)}</td><td>${esc(when(w.createdAt))}</td><td>${amount(w.amountGrains)}</td>
+            <td class="${['ready', 'collected'].includes(w.status) ? '' : 'down'}">${esc(labels[w.status] || w.status)}${w.lastError ? `<br><small>${esc(w.lastError)}</small>` : ''}</td>
+            <td>${w.status === 'ready' ? `<button class="btn btn-view" data-action="owner-show-note" data-request="${esc(w.requestId)}">Show note</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '';
+        }
+
         const tx = t => t ? `<span class="mono" title="${esc(t)}">${shortId(t)}</span>` : '<span style="color:var(--text-dim)">not signed yet</span>';
         document.getElementById('withdrawalsTable').innerHTML = m.withdrawals.length ? m.withdrawals.map(w => `<tr>
           <td>${Number(w.id)}</td><td>${esc(when(w.created_at))}</td><td>${who(w.user_id)}</td><td>${amount(w.amount_sats)}</td>
@@ -514,6 +531,59 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.success === false) alert(data.error || 'Could not change it.');
       loadSite();
+    }
+
+    // ---- The owner's spare, taken out as an ecash note --------------------------
+    // The request id is kept until the server has answered, so pressing the
+    // button again after a lost connection asks for the same note, not a second one.
+    let ownerRequest = null;
+    function showOwnerNote(w) {
+      const box = document.getElementById('ownerResult');
+      if (!w.note) {
+        box.innerHTML = `<div class="money-banner ${w.status === 'collected' ? 'good' : 'bad'}">${w.status === 'collected' ? 'That note has already been imported by a wallet.'
+          : w.status === 'preparing' ? 'The note is still being prepared. It appears in the list below within a minute.'
+          : `No note was made${w.lastError ? ` (${esc(w.lastError)})` : ''}.`}</div>`;
+        return;
+      }
+      box.innerHTML = `<div class="owner-note"><p><b>${amount(w.amountGrains)}</b> as an ecash note. Import it into your Scruple wallet: your wallet receives the full amount.</p>
+        <textarea id="ownerNoteText" readonly></textarea>
+        <p><button class="btn btn-search" data-action="owner-copy-note">Copy note</button> <button class="btn btn-view" data-action="owner-hide-note">Hide</button></p>
+        <p class="money-note">This note is money: whoever imports it first has it. It stays listed below, and can be shown again, until a wallet has imported it.</p></div>`;
+      document.getElementById('ownerNoteText').value = w.note;
+    }
+    async function ownerWithdraw() {
+      const input = document.getElementById('ownerAmount');
+      const grains = Number(String(input.value).replace(/[\s,]/g, ''));
+      if (!Number.isSafeInteger(grains) || grains <= 0) { alert('Enter a whole number of grains.'); return; }
+      if (!confirm(`Take ${grains.toLocaleString('en-US')} grains out of the site as an ecash note?\n\nIt comes out of your spare, never out of what players are owed.`)) return;
+      if (!ownerRequest || ownerRequest.grains !== grains) {
+        const bytes = crypto.getRandomValues(new Uint8Array(16));
+        ownerRequest = { grains, id: `owner-${Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')}` };
+      }
+      const box = document.getElementById('ownerResult');
+      box.innerHTML = '<div class="money-note">Making your note. This takes a few seconds…</div>';
+      try {
+        const res = await adminFetch('/api/admin/house/ecash-withdrawal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: grains, requestId: ownerRequest.id }) });
+        const data = await res.json();
+        if (!res.ok || !data.success) { ownerRequest = null; box.innerHTML = `<div class="money-banner bad">${esc(data.error || 'It could not be done.')}</div>`; return; }
+        ownerRequest = null;
+        input.value = '';
+        showOwnerNote(data.withdrawal);
+      } catch (error) {
+        box.innerHTML = '<div class="money-banner bad">The server did not answer. Press the button again with the same amount: you will get the same note, never a second one.</div>';
+      }
+      loadMoney();
+    }
+    async function ownerShowNote(requestId) {
+      const res = await adminFetch('/api/admin/house/ecash-note', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requestId }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) { alert(data.error || 'Could not show the note.'); return; }
+      showOwnerNote(data.withdrawal);
+    }
+    async function ownerCopyNote() {
+      const text = document.getElementById('ownerNoteText');
+      if (!text) return;
+      try { await navigator.clipboard.writeText(text.value); } catch (_) { text.select(); document.execCommand('copy'); }
     }
 
     async function resetBreaker() {
@@ -610,6 +680,10 @@
       else if (action === 'view-hands') viewPlayerHands(btn.dataset.userid);
       else if (action === 'unban-ip') unbanIpFunction(btn.dataset.ip);
       else if (action === 'reset-breaker') resetBreaker();
+      else if (action === 'owner-withdraw') ownerWithdraw();
+      else if (action === 'owner-show-note') ownerShowNote(btn.dataset.request);
+      else if (action === 'owner-copy-note') ownerCopyNote();
+      else if (action === 'owner-hide-note') document.getElementById('ownerResult').innerHTML = '';
       else if (action === 'site-close') setSiteClosed(true);
       else if (action === 'site-open') setSiteClosed(false);
       else if (action === 'search-accounts') searchAccounts();

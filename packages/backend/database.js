@@ -153,6 +153,27 @@ function createEcashSchema() {
     CREATE INDEX IF NOT EXISTS idx_xsl_ecash_withdrawals_state ON xsl_ecash_withdrawals(state);
     CREATE INDEX IF NOT EXISTS idx_xsl_ecash_withdrawals_user ON xsl_ecash_withdrawals(user_id);
   `);
+  // The owner taking spare house money out as an ecash note (the admin page).
+  // It is no player's money, so it has no ledger row: the wallet simply holds
+  // less. Written BEFORE the mint is asked, like every other request.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS xsl_house_ecash_withdrawals (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      request_id   TEXT    NOT NULL UNIQUE,
+      amount       INTEGER NOT NULL CHECK(amount > 0),
+      collect_fee  INTEGER NOT NULL CHECK(collect_fee >= 0),
+      fee          INTEGER,
+      state        TEXT    NOT NULL CHECK(state IN ('RESERVED','UNCLAIMED','COLLECTED','FAILED','REVIEW')),
+      note_enc     TEXT,
+      note_key     TEXT,
+      tree_id      INTEGER,
+      nullifier    TEXT,
+      issued_ms    INTEGER,
+      collected_at INTEGER,
+      last_error   TEXT,
+      created_at   INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+    );
+  `);
   // Set, before the mint is asked, when the player cancels an uncollected note.
   try { db.exec('ALTER TABLE xsl_ecash_withdrawals ADD COLUMN cancel_requested_at INTEGER'); } catch (_) { /* already there */ }
   // The cancelled note's key (as deposits know notes), so it can never be deposited afterwards.
