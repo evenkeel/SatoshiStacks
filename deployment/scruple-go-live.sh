@@ -16,6 +16,11 @@
 # Ecash: when the house ecash wallet exists (create-scruple-ecash-wallet.sh),
 # the release is started with ecash on, against the mint named below.
 #
+# Settings: lines of KEY=value in /root/satoshistacks-settings.env replace the
+# same keys in the release's .env (or are added). It is how a setting is turned
+# on or changed for a release, for example ALERT_NOSTR_NPUB or
+# SCRUPLE_ONCHAIN_ENABLED=false. The file stays in place for later releases.
+#
 # RESET_BREAKER=1 /root/scruple-go-live.sh <sha> also resets the circuit breaker
 # once the new release answers. Only for a breaker whose cause the operator has
 # already fixed and that the running release cannot see fixed (the house ecash
@@ -138,6 +143,17 @@ if [ "$ECASH" -eq 1 ] && ! grep -q '^SCRUPLE_ECASH_ENABLED=' "$ENVFILE"; then
     printf 'SCRUPLE_ECASH_PASSPHRASE=%s\n' "$(cat "$ECASH_PASSFILE")"
     printf 'SCRUPLE_ECASH_NOTE_KEY=%s\n' "$(cat "$ECASH_KEYFILE")"
   } >> "$ENVFILE"
+fi
+SETTINGS=/root/satoshistacks-settings.env
+if [ -f "$SETTINGS" ]; then
+  while IFS= read -r line; do
+    case "$line" in ''|'#'*) continue;; esac
+    key=${line%%=*}
+    printf '%s' "$key" | grep -Eq '^[A-Z][A-Z0-9_]*$' || fail "bad line in $SETTINGS: $key"
+    sed -i "/^$key=/d" "$ENVFILE"
+    printf '%s\n' "$line" >> "$ENVFILE"
+    say "setting $key from $SETTINGS"
+  done < "$SETTINGS"
 fi
 chown root:"$APP_USER" "$ENVFILE"; chmod 640 "$ENVFILE"
 

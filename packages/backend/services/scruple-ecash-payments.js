@@ -852,8 +852,21 @@ function createScrupleEcashPayments(deps) {
         try { await step(); }
         catch (error) { alertOnce(`step:${name}`, `Ecash maintenance (${name}) failed: ${error.message}`); }
       }
+      warnWhenSpareIsLow();
       return report();
     });
+  }
+
+  // An early warning, well before the breaker: the spare (what the site holds
+  // beyond what players are owed) is nearly gone. Every deposit and withdrawal
+  // costs the house a mint fee out of it. Told once, then again every six hours
+  // while it lasts; the breaker itself still decides whether payments stop.
+  function warnWhenSpareIsLow() {
+    const status = base.status();
+    if (!status.ok || !Number.isSafeInteger(status.surplusGrains)) return;
+    if (status.surplusGrains < E().houseReserveGrains) {
+      alertOnce('low-spare', `LOW SPARE: the site holds ${status.walletGrains} grains and players are owed ${status.owedGrains}, leaving only ${status.surplusGrains} spare (the warning level is ${E().houseReserveGrains}). Stock the house ecash wallet before it reaches zero, or payments will pause.`, 6 * 60 * 60 * 1000);
+    }
   }
 
   // Refuse to run against anything but the mint this instance was set up for.

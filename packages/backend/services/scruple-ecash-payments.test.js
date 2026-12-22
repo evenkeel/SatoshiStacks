@@ -918,3 +918,18 @@ test('an owner note deposited back into the site credits the amount, not the fee
   assert.deepEqual([status.ok, status.owedGrains], [true, 100000]);
   assert.equal(houseRowOf('owner-request-0018').state, 'COLLECTED');
 });
+
+test('the operator is warned when the spare runs low, well before the breaker', async () => {
+  const ctx = setup({ float: 12000 });
+  await fund(ctx, 'alice', 80000);
+  await ctx.pass();
+  await ctx.pass();
+  assert.equal(ctx.alerts.some(a => /LOW SPARE/.test(a)), false, '11,999 spare is above the 10,000 warning level');
+  ctx.mint.house -= 3000; // the spare falls to 8,999
+  await ctx.pass();
+  await ctx.pass();
+  const warnings = ctx.alerts.filter(a => /LOW SPARE/.test(a));
+  assert.equal(warnings.length, 1, 'told once, not on every pass');
+  assert.match(warnings[0], /holds 88999 grains and players are owed 80000, leaving only 8999 spare/);
+  assert.equal((await ctx.pass()).ok, true, 'payments are still open: this is only a warning');
+});
