@@ -93,6 +93,8 @@ test('the construction screen says what is happening, in files the site is allow
   assert.match(page, /<h1 id="headline">Under construction<\/h1>/);
   assert.match(page, /We're wiring <strong>ecash<\/strong> into the table\./);
   assert.match(page, /<p class="soon">Come back soon!<\/p>/);
+  assert.match(page, /href="mailto:support@satoshistacks\.com"/, 'a way to reach a person');
+  assert.match(page, /Hootie on Nostr \(hootie@satoshistacks\.com\)/);
   assert.match(page, /class="tape tape-1"[^>]*aria-hidden="true"/);
   assert.match(page, /<meta name="robots" content="noindex">/);
   assert.match(page, /<title>Under construction – Satoshi Stacks<\/title>/);

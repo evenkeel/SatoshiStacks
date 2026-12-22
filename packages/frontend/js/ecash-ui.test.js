@@ -155,3 +155,22 @@ test('the waiting screen says how many payments are in front, then goes back to 
   assert.match(ecashQueueText(3, working), /^You are in line: 3 payments are ahead of yours\..*as soon as they are done\.$/);
   for (const turn of [0, -1, 1.5, null, undefined, 'soon']) assert.equal(ecashQueueText(turn, working), working);
 });
+
+test('the account panel says how to reach a person', () => {
+  const html = cashoutHTML(both());
+  assert.match(html, /Questions about your account\? Email <a href="mailto:support@satoshistacks\.com">support@satoshistacks\.com<\/a>/);
+  assert.match(html, /<a href="https:\/\/njump\.me\/npub1w5mza8rfd2wfpu2pjlfcucf6kck4z6n0eduj7mk4mqe47jfvjnlszjt3tg" target="_blank" rel="noopener noreferrer">Hootie on Nostr<\/a>/);
+});
+
+test('a withdrawal waiting for ecash is labelled, can be cancelled, and the form offers only what the site can pay', () => {
+  const list = ecashNotesHTML({ notes: [{ requestId: 'req-waiting', status: 'waiting', amountGrains: 40000, note: null }] });
+  assert.match(list, /Waiting: the site is short of ecash right now/);
+  assert.match(list, /data-action="cancel-ecash-note" data-request="req-waiting">Cancel/);
+  const capped = cashoutHTML(ecashOnly({ ecash: { ...ecash, payableGrains: 120000 } }));
+  assert.match(capped, /The site can pay up to 120,000\sgr as ecash right now\./);
+  assert.match(capped, /id="ecashWithdrawalAmount"[^>]*max="120000"[^>]*value="120000"/);
+  const none = cashoutHTML(ecashOnly({ ecash: { ...ecash, payableGrains: 0 } }));
+  assert.match(none, /The site cannot pay ecash withdrawals right now/);
+  assert.doesNotMatch(none, /confirm-ecash-cashout/);
+  assert.doesNotMatch(cashoutHTML(ecashOnly()), /can pay up to/, 'said only when it is less than the balance');
+});

@@ -377,12 +377,80 @@ test('a withdrawal waits when the house ecash wallet is short, and goes out once
   const ctx = setup({ float: 0 });
   // No float: the first deposit leaves the house one grain short of what it owes.
   await fund(ctx, 'alice', 50000);
+  await ctx.ecash.maintain(); // the site reads its ecash wallet: 49,999
+  // Asked for more than the house ecash wallet can pay: refused at the door, nothing reserved.
+  await assert.rejects(ctx.ecash.requestWithdrawal({ userId: 'alice', amount: 50000, requestId: rid() }), /can pay up to 49997 grains as ecash right now/);
+  assert.equal(balance('alice'), 50000);
+  assert.equal(ctx.ecash.limits().payableGrains, 49997);
+  // The wallet turns out to hold less than the site last read (it was stocked
+  // down behind its back): the request is accepted, and then waits.
+  ctx.mint.house -= 20000;
   const requestId = rid();
-  const result = await ctx.ecash.requestWithdrawal({ userId: 'alice', amount: 50000, requestId });
-  assert.equal(result.status, 'preparing');
+  const result = await ctx.ecash.requestWithdrawal({ userId: 'alice', amount: 49997, requestId });
+  assert.equal(result.status, 'waiting');
   assert.equal(ctx.alerts.some(a => /does not hold enough/.test(a)), true);
-  ctx.mint.house += 10;
+  ctx.mint.house += 20000;
   await ctx.ecash.maintain();
+  assert.equal(noteRow(requestId).state, 'UNCLAIMED');
+});
+
+test('a withdrawal that is waiting for ecash can be cancelled: the amount returns, once, and no note is ever made', async () => {
+  const ctx = setup({ float: 0 });
+  await fund(ctx, 'alice', 50000);
+  await ctx.ecash.maintain();
+  ctx.mint.house -= 20000;
+  const requestId = rid();
+  await ctx.ecash.requestWithdrawal({ userId: 'alice', amount: 49997, requestId });
+  assert.equal(balance('alice'), 3);
+  assert.deepEqual([ctx.ecash.playerNotes('alice')[0].status, ctx.ecash.playerNotes('alice')[0].note], ['waiting', null]);
+  await assert.rejects(ctx.ecash.cancelWithdrawal({ userId: 'bob', requestId }), /not found/, 'only its owner');
+  const cancelled = await ctx.ecash.cancelWithdrawal({ userId: 'alice', requestId });
+  assert.equal(cancelled.status, 'cancelled');
+  assert.equal(balance('alice'), 50000, 'the full amount is back');
+  assert.equal(ledgerOf(requestId).status, 'refunded');
+  assert.deepEqual([noteRow(requestId).state, noteRow(requestId).last_error, noteRow(requestId).note_enc], ['FAILED', 'cancelled', null]);
+  assert.equal((await ctx.ecash.cancelWithdrawal({ userId: 'alice', requestId })).status, 'cancelled', 'asking again changes nothing');
+  assert.equal(balance('alice'), 50000);
+  // Stocking the wallet afterwards makes no note for it.
+  ctx.mint.house += 100000;
+  await ctx.pass();
+  assert.equal(ctx.mint.sends.size, 0);
+  assert.equal(noteRow(requestId).state, 'FAILED');
+  assert.equal(ctx.base.booksReport().differenceSats, 0);
+  assert.equal(ctx.refunds.length, 0, 'a cancel is not announced as a failed payment');
+});
+
+test('the operator can release a waiting withdrawal for its player, and nothing else', async () => {
+  const ctx = setup({ float: 0 });
+  await fund(ctx, 'alice', 50000);
+  await ctx.ecash.maintain();
+  ctx.mint.house -= 20000;
+  const requestId = rid();
+  await ctx.ecash.requestWithdrawal({ userId: 'alice', amount: 49997, requestId });
+  const released = await ctx.ecash.cancelWaitingWithdrawal(noteRow(requestId).ledger_id);
+  assert.equal(released.status, 'cancelled');
+  assert.equal(balance('alice'), 50000, 'back in her own account');
+  await assert.rejects(ctx.ecash.cancelWaitingWithdrawal(noteRow(requestId).ledger_id), /Only a withdrawal that is waiting/);
+  await assert.rejects(ctx.ecash.cancelWaitingWithdrawal(999999), /not found/);
+  // A finished note is not the operator's to take back.
+  ctx.mint.house += 20000;
+  await ctx.ecash.maintain();
+  const ready = rid();
+  await ctx.ecash.requestWithdrawal({ userId: 'alice', amount: 10000, requestId: ready });
+  await assert.rejects(ctx.ecash.cancelWaitingWithdrawal(noteRow(ready).ledger_id), /Only a withdrawal that is waiting/);
+  assert.equal(balance('alice'), 40000);
+});
+
+test('a withdrawal whose outcome is not known cannot be cancelled as if nothing was sent', async () => {
+  const ctx = setup();
+  await fund(ctx, 'alice', 80000);
+  const requestId = rid();
+  ctx.mint.loseNextReply = true; // the note was made; the answer never arrived
+  assert.equal((await ctx.ecash.requestWithdrawal({ userId: 'alice', amount: 30000, requestId })).status, 'preparing');
+  await assert.rejects(ctx.ecash.cancelWithdrawal({ userId: 'alice', requestId }), /cannot be cancelled right now/);
+  assert.equal(balance('alice'), 50000, 'nothing is refunded while a note may exist');
+  assert.equal(ctx.ecash.playerNotes('alice')[0].status, 'preparing', 'not offered as cancellable');
+  await ctx.pass();
   assert.equal(noteRow(requestId).state, 'UNCLAIMED');
 });
 

@@ -492,6 +492,22 @@ router.post('/house/ecash-withdrawal', async (req, res) => {
 });
 
 /**
+ * POST /api/admin/ecash/cancel-waiting — release an ecash withdrawal that is
+ * waiting because the house ecash wallet is short. Nothing was sent for it; the
+ * amount goes back to the player's own account. { id } is the withdrawal's number.
+ */
+router.post('/ecash/cancel-waiting', async (req, res) => {
+  try {
+    if (!ecashRef) return res.status(503).json({ success: false, error: 'Ecash is not running on this site' });
+    const withdrawal = await ecashRef.cancelWaitingWithdrawal(req.body?.id);
+    console.warn(`[Admin] Waiting ecash withdrawal ${Number(req.body?.id)} released by the operator: ${withdrawal.amountGrains} grains back to its player`);
+    res.json({ success: true, withdrawal: { status: withdrawal.status, amountGrains: withdrawal.amountGrains } });
+  } catch (error) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+/**
  * POST /api/admin/house/ecash-note — show an uncollected owner note again.
  */
 router.post('/house/ecash-note', (req, res) => {

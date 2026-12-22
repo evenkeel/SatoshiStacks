@@ -464,7 +464,7 @@
               <td class="${d.state === 'DONE' ? '' : 'down'}">${esc(d.state)}${d.last_error ? `<br><small>${esc(d.last_error)}</small>` : ''}</td><td class="mono">${esc(d.note)}…</td></tr>`).join('')}</tbody></table>` : '<div class="empty-state">None yet</div>'}</details>
             <details style="margin-top:8px"><summary>Latest ecash withdrawals</summary>${e.recentWithdrawals.length ? `<table><thead><tr><th>#</th><th>When</th><th>Player</th><th>Amount</th><th>Fee</th><th>State</th><th>Collected</th></tr></thead><tbody>${e.recentWithdrawals.map(w => `<tr>
               <td>${Number(w.id)}</td><td>${esc(when(w.created_at))}</td><td>${who(w.user_id)}</td><td>${amount(w.amount)}</td><td>${w.fee === null ? '' : amount(w.fee)}</td>
-              <td class="${['UNCLAIMED', 'COLLECTED'].includes(w.state) ? '' : 'down'}">${esc(w.state)}${w.last_error ? `<br><small>${esc(w.last_error)}</small>` : ''}</td><td>${esc(when(w.collected_at))}</td></tr>`).join('')}</tbody></table>` : '<div class="empty-state">None yet</div>'}</details>`;
+              <td class="${['UNCLAIMED', 'COLLECTED'].includes(w.state) ? '' : 'down'}">${esc(w.state)}${w.last_error ? `<br><small>${esc(w.last_error)}</small>` : ''}</td><td>${w.state === 'RESERVED' && ['INSUFFICIENT_FUNDS', 'MINT_MIGRATING'].includes(w.last_error) ? `<button class="btn btn-view" data-action="ecash-cancel-waiting" data-id="${Number(w.id)}">Return to player</button>` : esc(when(w.collected_at))}</td></tr>`).join('')}</tbody></table>` : '<div class="empty-state">None yet</div>'}</details>`;
         }
 
         // The owner's own withdrawals of spare house money. Only the numbers and
@@ -586,6 +586,15 @@
       try { await navigator.clipboard.writeText(text.value); } catch (_) { text.select(); document.execCommand('copy'); }
     }
 
+    // A withdrawal waiting for ecash: nothing was sent, so it can be handed back.
+    async function cancelWaitingEcash(id) {
+      if (!confirm('Return this waiting withdrawal to the player\'s account?\n\nNo note was made for it. The full amount goes back to their balance.')) return;
+      const res = await adminFetch('/api/admin/ecash/cancel-waiting', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: Number(id) }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) alert(data.error || 'It could not be returned.');
+      loadMoney();
+    }
+
     async function resetBreaker() {
       if (!confirm('Resume deposits, withdrawals and buy-ins?\n\nOnly do this once you know why payments were paused.')) return;
       const res = await adminFetch('/api/admin/breaker/reset', { method: 'POST' });
@@ -680,6 +689,7 @@
       else if (action === 'view-hands') viewPlayerHands(btn.dataset.userid);
       else if (action === 'unban-ip') unbanIpFunction(btn.dataset.ip);
       else if (action === 'reset-breaker') resetBreaker();
+      else if (action === 'ecash-cancel-waiting') cancelWaitingEcash(btn.dataset.id);
       else if (action === 'owner-withdraw') ownerWithdraw();
       else if (action === 'owner-show-note') ownerShowNote(btn.dataset.request);
       else if (action === 'owner-copy-note') ownerCopyNote();
