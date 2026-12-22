@@ -176,3 +176,22 @@ about the 9,599,989 grains in the house ecash wallet.
   spare 88,876; books difference 0; breaker clear; PM2 online, 0 restarts.
 - **Not done:** the Friends only setting has not been switched on; that is the
   owner's button on the admin page.
+
+## Twentieth release: `da41b96` (plain withdrawal notes), 13:20 UTC
+
+- **What it changes.** An ecash withdrawal note is for exactly the amount
+  withdrawn again; the house no longer adds the mint's swap fee to it (owner's
+  decision). The withdraw screens say "The mint charges a 1 gr processing fee."
+  Notes made with the extra keep working and still credit only the amount if
+  deposited back. The owner's own withdrawal still adds the fee.
+- **Prepared and tested on the server:** 568 tests, 565 pass, 3 skipped, 0 fail.
+- **First go-live attempt refused:** one player was seated (the site was in
+  friends-only mode). Nothing changed. Run again once the owner said the table
+  was empty.
+- **Backup:** `/var/backups/satoshistacks/release-20261222T132019Z`.
+- **Checked a minute later:** `/health` 200; `/` shows the construction screen
+  and `/silo1m` the table (mode `friends`, seen live for the first time); the
+  page loads `wallet-ui.js?v=23` with the new wording; wallet 10,474,986, owed
+  10,386,112, spare 88,874; books difference 0; breaker clear; PM2 online,
+  0 restarts.
+- **Not checked:** no withdrawal has been made on this release yet.
