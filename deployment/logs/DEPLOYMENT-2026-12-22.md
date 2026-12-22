@@ -79,6 +79,58 @@ internet: `/health` returns 200 and the admin page carries the new card. Before
 release the card was used in a browser on a pretend-money copy (a stand-in
 helper, no mint). Not checked: an owner withdrawal with real grains.
 
+## A withdrawal the site could not pay, and the site closed again
+
+The owner reopened the site at 02:28 UTC and closed it again at 02:43. As a
+player he had asked to withdraw his whole balance, 10,411,112 grains, as ecash.
+The house ecash wallet held 9,599,989; the rest of what backed the balance was
+on-chain. The sixteenth release accepted the request, reserved the balance, and
+then waited for ecash (`INSUFFICIENT_FUNDS`) with no way to cancel. No note was
+made and the books stayed balanced, but the player saw a balance of 0 and a
+withdrawal he could not use or undo.
+
+## Seventeenth release: no unpayable withdrawals, cancelling, alerts
+
+Deployed 03:09 UTC: commit `40465e6fa30e0a5c50c28250fdba2a29711550c3` (branch
+`alerts-and-contact`) in `/opt/satoshistacks-releases/40465e6`, backup
+`/var/backups/satoshistacks/release-20261222T030953Z`; its rollback returns to
+`b6ebf07`. 567 tests ran on the server first: 564 passed, 3 skipped.
+
+- An ecash withdrawal larger than the house ecash wallet can pay is refused
+  before anything is reserved. A withdrawal still waiting, whose last try sent
+  nothing, can be cancelled by its player or returned to them from the admin
+  page.
+- Wallet alerts go to the owner's Nostr account (`ALERT_NOSTR_NPUB`, set in
+  `/root/satoshistacks-settings.env`, which `scruple-go-live.sh` now applies to
+  every release). A test alert was accepted by the relays. A new warning is sent
+  when the spare falls below 10,000 grains.
+- The menu, the account panel and the closed-site page give
+  support@satoshistacks.com and Hootie on Nostr.
+
+A first attempt at this release (commit `a354e1a`) stopped itself: the
+card-privacy simulation failed once on the server. Caught with the table's
+state printed, it was the test's own rule misjudging a hand that had already
+been shown at a showdown after the other shown player left the table. The
+engine was not changed; the test was corrected and ran 240 times without
+failing. The unused folder `/opt/satoshistacks-releases/a354e1a` remains.
+
+After the release, withdrawal 4 was returned to the owner's account from the
+admin route (10,411,112 grains; state `cancelled`). Checked: health `ok`,
+wallet 10,511,761, owed 10,411,112, books difference 0, breaker clear, no
+withdrawal waiting, site closed, log line "Wallet alerts go to: nostr".
+
+## Eighteenth release: ecash only
+
+The owner asked for on-chain deposits to go, and then for ecash to be the only
+rail, so that what the site can pay is one number. He first added 899,999
+grains of ecash float (the house ecash wallet then held 10,499,988 against
+10,411,112 owed). `SCRUPLE_ONCHAIN_ENABLED=false` was added to
+`/root/satoshistacks-settings.env`. From this release the site does not use the
+Scruple node or the on-chain hot wallet: no on-chain deposits or withdrawals,
+and the 911,772 grains in the hot wallet no longer count toward what backs
+player balances. They remain the owner's, under the hot wallet's key. A payment
+sent to an old deposit address is not credited.
+
 ## Rollback
 
 To the fifteenth release (`1dff780`):
