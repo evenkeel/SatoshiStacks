@@ -349,6 +349,8 @@ function createScrupleEcashPayments(deps) {
     return { kind: 'ecash', status, requestId: e.request_id, paymentHash: e.request_id, amountGrains: e.amount, amountSats: e.amount,
       // What the note holds on top of the amount, to pay the mint when a wallet imports it.
       collectFeeGrains: e.collect_fee || 0,
+      // What cancelling cost the player (the mint's fees), once it is cancelled.
+      cancelFeeGrains: e.cancel_fee_charged || 0, refundedGrains: e.state === 'FAILED' ? e.amount - (e.cancel_fee_charged || 0) : null,
       note, createdAt: e.created_at, issuedAt: e.issued_at, collectedAt: e.collected_at };
   }
   function notify(id) {
@@ -791,21 +793,25 @@ function createScrupleEcashPayments(deps) {
       return;
     }
     // The mint accepted the swap: the note is the house's again. Re-credit, once.
+    // The player pays what the mint charged for this round trip (making the note
+    // and taking it back), so cancelling can never be used to drain the house.
     const refunded = sql.transaction(() => {
       const current = noteRow(id);
       if (!current || current.state !== 'UNCLAIMED' || !current.cancel_requested_at) return null;
       if (!db.transitionLedgerStatus(id, ['in_flight'], 'failed')) return null;
       const ledger = db.getLedgerById(id);
-      db.creditAccount(ledger.user_id, ledger.table_id, 'withdrawal_refunded', ledger.amount_sats);
+      const backFee = received.amount - received.received;
+      const charged = Math.min(ledger.amount_sats, (current.fee || 0) + backFee);
+      if (ledger.amount_sats - charged > 0) db.creditAccount(ledger.user_id, ledger.table_id, 'withdrawal_refunded', ledger.amount_sats - charged);
       db.updateLedgerStatus(id, 'refunded', { settledAt: nowSec() });
-      sql.prepare("UPDATE xsl_ecash_withdrawals SET state='FAILED', note_enc=NULL, last_error='cancelled', fee=COALESCE(fee,0)+? WHERE ledger_id=?")
-        .run(received.amount - received.received, id);
+      sql.prepare("UPDATE xsl_ecash_withdrawals SET state='FAILED', note_enc=NULL, last_error='cancelled', fee=COALESCE(fee,0)+?, cancel_fee_charged=? WHERE ledger_id=?")
+        .run(backFee, charged, id);
       if (!received.reused && house.balance !== null) house.balance += received.received;
       return ledger;
     })();
     if (!refunded) return;
     observe(id, 'ecash_withdrawal_cancelled');
-    console.log(`[Ecash] Withdrawal cancelled: ${e.amount} grains back to player ${short(e.user_id)}, request ${short(e.request_id)}`);
+    console.log(`[Ecash] Withdrawal cancelled: ${e.amount} grains less the mint's fees back to player ${short(e.user_id)}, request ${short(e.request_id)}`);
     // The player asked for this, so it is not announced as a failed payment
     // (onRefund): the update below tells their screen it was cancelled.
     notify(id);

@@ -192,10 +192,15 @@ function isValidProfileEvent(event, pubkeyHex) {
     if (!event || event.kind !== 0 || event.pubkey !== pubkeyHex || !verifyEvent(event)) return false;
     if (event.created_at > Math.floor(Date.now() / 1000) + 60) return false;
     const profile = JSON.parse(event.content);
-    return profile && typeof profile === 'object' && !Array.isArray(profile) &&
-      ['name', 'display_name', 'picture', 'lud16', 'about', 'website', 'nip05'].every(key =>
-        profile[key] === undefined || profile[key] === null ||
-        (typeof profile[key] === 'string' && profile[key].length <= 2048));
+    if (event.content.length > 8192 || !profile || typeof profile !== 'object' || Array.isArray(profile)) return false;
+    // The same limits as a profile saved on this site (routes/profile.js), so a
+    // relay cannot hand over an oversized name or a non-https picture.
+    const limits = { name: 64, display_name: 64, about: 500, picture: 2048, website: 2048, nip05: 320, lud16: 320 };
+    for (const [key, limit] of Object.entries(limits)) {
+      if (profile[key] != null && (typeof profile[key] !== 'string' || profile[key].length > limit)) return false;
+    }
+    if (profile.picture) { const url = new URL(profile.picture); if (url.protocol !== 'https:' || url.username || url.password) return false; }
+    return true;
   } catch (_) { return false; }
 }
 

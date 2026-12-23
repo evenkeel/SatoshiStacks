@@ -2,7 +2,7 @@
 // Hands reach Nostr only when a player chooses to share one, signed by that
 // player. The server posts nothing by itself.
 process.env.SATOSHISTACKS_DB_PATH = ':memory:';
-process.env.ADMIN_TOKEN = 'test-hand-share';
+process.env.ADMIN_TOKEN = 'test-hand-share-only';
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');

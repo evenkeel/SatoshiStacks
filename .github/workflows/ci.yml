@@ -29,7 +29,9 @@ jobs:
           # nip46-loader.js is a browser ES module (top-level `import` from a
           # URL, loaded via <script type="module">). `node --check` parses .js
           # as CommonJS and rejects it, so exclude it from the Node syntax check.
-          find packages/frontend/js -name '*.js' -not -path '*/node_modules/*' \
+          # js/vendor holds third-party bundles (one of them an ES module too);
+          # vendor.test.js checks those instead.
+          find packages/frontend/js -name '*.js' -not -path '*/node_modules/*' -not -path '*/vendor/*' \
             ! -name 'nip46-loader.js' -print0 \
             | xargs -0 -n1 node --check
 
@@ -40,7 +42,7 @@ jobs:
 
       - name: Smoke-boot backend
         env:
-          ADMIN_TOKEN: ci-smoke-token
+          ADMIN_TOKEN: ci-smoke-token-not-a-secret
           PORT: 39001
           NODE_ENV: production
         run: |

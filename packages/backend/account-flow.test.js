@@ -139,7 +139,15 @@ test('authenticated account flow separates deposits, table stacks and withdrawal
     assert.equal(recovered.availableSats,17000);assert.ok(recovered.transfers.some(t=>t.kind==='table_cashout'));
     const isolated=await request(bob,'wallet-state-request',{tableId:'station100',sessionToken:'bob-session'},'wallet-state');
     assert.equal(isolated.availableSats,0);assert.equal(isolated.payments.length,0);assert.equal(isolated.transfers.length,0);
-    await request(alice,'buyin-request',{...args,amountSats:5000},'account-buyin-confirmed');
+    // No ratholing: having just left with 10,000, a smaller buy-in is refused
+    // and the account says what a return must bring back.
+    const smaller=await request(alice,'buyin-request',{...args,amountSats:5000},'error');
+    assert.match(smaller.message,/left this table with 10,000 less than 2 hours ago/);
+    assert.equal(db.getAccountBalance(user),17000);
+    assert.equal((await request(alice,'wallet-state-request',args,'wallet-state')).buyBackMinSats,10000);
+    await request(alice,'buyin-request',{...args,amountSats:10000},'account-buyin-confirmed');
+    assert.equal(db.getAccountBalance(user),7000);
+    assert.equal(db.getTableDeparture(user,'station100'),null);
     const game=games.get('station100');
     game.startSitOutKickTimer(user,1);
     await new Promise(resolve=>setTimeout(resolve,20));

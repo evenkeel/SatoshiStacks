@@ -25,6 +25,9 @@
     let active = null;
     let fundingDraft = null;
     const status = message => { $('profileStatus').textContent = message; };
+    // The price in the account's own money: grains (paid in as ecash) on the Scruple site.
+    const price = data => fmt(data?.priceSats || 0, data?.currency);
+    const ecash = data => data?.currency === 'grains';
     function controls(disabled) {
       const data = active?.data, owned = !!data?.claimName, wants = $('profileClaimToggle').checked;
       const buying = wants && !owned;
@@ -36,16 +39,17 @@
       $('profileClaimToggle').disabled = disabled || owned;
       $('profileClaimName').disabled = disabled || owned || !wants;
       $('profileClaimName').required = buying;
-      $('profilelightningAddress').disabled = disabled || !wants;
       $('profilePurchaseConfirm').disabled = disabled || !buying;
       $('profilePurchaseConfirm').required = buying;
       $('profilePurchaseFields').hidden = !buying;
       $('profileClaimFields').hidden = !wants;
-      $('profileSave').textContent = buying ? 'Buy username for ₿\u00a010,000 & save' : 'Save public profile';
+      $('profileSave').textContent = buying && data ? `Buy identifier for ${price(data)} & save` : 'Save public profile';
+      $('profilePurchaseConfirmText').textContent = data ? `I authorize a one-time payment of ${price(data)} from my account balance for this identifier.` : '';
+      $('profileFund').textContent = ecash(data) ? 'Deposit ecash to pay for it' : 'Add bitcoin to account';
       $('profileSave').disabled = disabled || (buying && (!data?.purchasesEnabled || data.availableSats < data.priceSats || !$('profilePurchaseConfirm').checked));
       $('profileFund').hidden = !buying || !data?.purchasesEnabled || data.availableSats >= data.priceSats;
       $('profileFund').disabled = disabled;
-      $('profilePurchaseInfo').textContent = data ? `One-time price: ₿\u00a010,000. Available account balance: ${fmt(data.availableSats)}.` : '';
+      $('profilePurchaseInfo').textContent = data ? `One-time price: ${price(data)}${ecash(data) ? ', paid with ecash from your account balance' : ''}. Available account balance: ${fmt(data.availableSats, data.currency)}.` : '';
       $('profilePurchaseAvailability').textContent = data && !data.purchasesEnabled ? 'Identifier purchases are temporarily unavailable. You can save your profile without buying a name.' : '';
     }
     function close({resume = true} = {}) {
@@ -83,7 +87,6 @@
         state.data = data;
         const draft = fundingDraft?.pubkey === current.pubkey ? fundingDraft : null;
         for (const key of ['name','about','picture','website']) $('profile'+key).value = draft ? draft.fields[key] : (key === 'name' ? data.profile.display_name || data.profile.name : data.profile[key]) || '';
-        $('profilelightningAddress').value = draft ? draft.fields.lightningAddress : data.forwardingAddress || '';
         if (data.claimName) {
           $('profileClaimToggle').checked = true;
           $('profileClaimToggle').disabled = true;
@@ -94,16 +97,16 @@
           $('profileClaimToggle').checked = true;
           $('profileClaimName').value = draft.claimName;
         }
-        status(data.claimName ? `Your identifier is ${data.claimName}@satoshistacks.com. Profile edits are free.` : 'Profile information is public. A custom identifier is optional and costs ₿\u00a010,000 once.');
+        status(data.claimName ? `Your identifier is ${data.claimName}@satoshistacks.com. Profile edits are free.` : `Profile information is public. A custom identifier is optional and costs ${price(data)} once.`);
         controls(false);
       } catch(error) { if (active === state) status(error.message); }
     }
     $('profileClaimToggle').addEventListener('change', () => controls(!!active?.busy || !active?.data));
     $('profilePurchaseConfirm').addEventListener('change', () => controls(!!active?.busy || !active?.data));
     $('profileFund').addEventListener('click', () => {
-      const amount = Math.max(1,(active?.data?.priceSats || 10000)-(active?.data?.availableSats || 0));
+      const amount = Math.max(1,(active?.data?.priceSats || 0)-(active?.data?.availableSats || 0));
       fundingDraft = {pubkey:active?.session.pubkey,claimName:$('profileClaimName').value,
-        fields:Object.fromEntries(['name','about','picture','website','lightningAddress'].map(key=>[key,$('profile'+key).value]))};
+        fields:Object.fromEntries(['name','about','picture','website'].map(key=>[key,$('profile'+key).value]))};
       close({resume:false});onFund?.(amount);
     });
     $('profileDone').addEventListener('click', close);
@@ -118,9 +121,10 @@
         if (!signer) throw new Error('Import your saved nsec into a Nostr signer such as Sidecar, then sign in with that signer to edit your profile.');
         const claimName = $('profileClaimToggle').checked ? $('profileClaimName').value.trim().toLowerCase() : null;
         const buying = claimName && !state.data.claimName;
-        if (buying && (!$('profilePurchaseConfirm').checked || !state.data.purchasesEnabled || state.data.availableSats < state.data.priceSats)) throw new Error('Add ₿\u00a010,000 to your account and confirm the username purchase first.');
-        const fields = Object.fromEntries(['name','about','picture','website','lightningAddress'].map(key=>[key,$('profile'+key).value]));
-        if (!claimName) fields.lightningAddress = '';
+        if (buying && (!$('profilePurchaseConfirm').checked || !state.data.purchasesEnabled || state.data.availableSats < state.data.priceSats)) throw new Error(`Add ${price(state.data)} to your account and confirm the identifier purchase first.`);
+        // Lightning forwarding is no longer offered here: the field is left out, so
+        // a forwarding address set earlier stays exactly as it was signed.
+        const fields = Object.fromEntries(['name','about','picture','website'].map(key=>[key,$('profile'+key).value]));
         const previous = {...state.data.profile};
         if (state.data.forwardingAddress) previous.satoshistacks_lightning_address = state.data.forwardingAddress;
         else delete previous.satoshistacks_lightning_address;

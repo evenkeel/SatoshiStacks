@@ -5,7 +5,10 @@ const db = require('../database');
 const nostr = require('../services/nostr');
 const {forwarder,parseAddress} = require('../services/lightning-address');
 const DOMAIN = 'satoshistacks.com';
-const IDENTIFIER_PRICE_SATS = 10000;
+// 10,000 sats on the bitcoin site; 1,000,000 grains where accounts hold Scruple.
+const IDENTIFIER_PRICE_SATS = db.IDENTIFIER_PRICE;
+const PRICE_TEXT = `${IDENTIFIER_PRICE_SATS.toLocaleString('en-US')} ${db.MONEY_UNIT === 'grains' ? 'gr' : 'sats'}`;
+const PRICE_UNIT = db.MONEY_UNIT === 'grains' ? 'gr' : 'sats';
 // Preserve the existing site identifier and prevent impersonation of staff.
 const IDENTIFIERS = {
   allen: '8a3a9236d0eae6bc92eb17782d57e828a01f03cd28d3c68297c7e19d374b9419',
@@ -57,7 +60,7 @@ function createProfileRoutes({ publish = nostr.publishProfile, onUpdate = () => 
   router.get('/', (req,res) => {
     const event = db.getNostrProfile(req.player.user_id);
     const forwardingAddress = db.db.prepare('SELECT address FROM identifier_forwarding WHERE pubkey=?').get(req.player.user_id)?.address || null;
-    res.json({success:true,event,profile:event ? JSON.parse(event.content) : {name:req.player.nostr_name || '',picture:req.player.nostr_picture || '',lud16:req.player.lud16 || '',nip05:req.player.nip05 || ''},claimName:db.getNip05Claim(req.player.user_id),forwardingAddress,domain:DOMAIN,priceSats:IDENTIFIER_PRICE_SATS,purchasesEnabled:!!canPurchase(),purchasesOffered:!!purchasesOffered(),availableSats:db.getAccountBalance(req.player.user_id)});
+    res.json({success:true,event,profile:event ? JSON.parse(event.content) : {name:req.player.nostr_name || '',picture:req.player.nostr_picture || '',lud16:req.player.lud16 || '',nip05:req.player.nip05 || ''},claimName:db.getNip05Claim(req.player.user_id),forwardingAddress,domain:DOMAIN,priceSats:IDENTIFIER_PRICE_SATS,currency:db.MONEY_UNIT,purchasesEnabled:!!canPurchase(),purchasesOffered:!!purchasesOffered(),availableSats:db.getAccountBalance(req.player.user_id)});
   });
   router.post('/', async (req,res) => {
     const now = Date.now();
@@ -72,9 +75,9 @@ function createProfileRoutes({ publish = nostr.publishProfile, onUpdate = () => 
     const ownedName = db.getNip05Claim(req.player.user_id);
     if (claimName != null && claimName !== ownedName && !validName(claimName)) return res.status(400).json({success:false,error:'Choose 3–30 lowercase letters, numbers, underscores or hyphens. This name may be reserved.'});
     const buying = claimName && !ownedName;
-    if (buying && (!purchase || purchase.amountSats !== IDENTIFIER_PRICE_SATS || purchase.confirmed !== true)) return res.status(402).json({success:false,error:'Confirm the one-time 10,000-sat purchase from your account balance.'});
+    if (buying && (!purchase || purchase.amountSats !== IDENTIFIER_PRICE_SATS || purchase.confirmed !== true)) return res.status(402).json({success:false,error:`Confirm the one-time ${PRICE_TEXT} purchase from your account balance.`});
     if (buying && !canPurchase()) return res.status(503).json({success:false,error:'Identifier purchases are temporarily unavailable. Your profile can still be saved without buying a name.'});
-    if (buying && db.getAccountBalance(req.player.user_id) < IDENTIFIER_PRICE_SATS) return res.status(402).json({success:false,error:'Add sats to your account first. A username costs 10,000 sats.'});
+    if (buying && db.getAccountBalance(req.player.user_id) < IDENTIFIER_PRICE_SATS) return res.status(402).json({success:false,error:`Add ${db.MONEY_UNIT === 'grains' ? 'ecash' : 'sats'} to your account first. A username costs ${PRICE_TEXT}.`});
     const forwarding = profile.satoshistacks_lightning_address;
     if (forwarding) {
       if (!claimName && !ownedName) return res.status(400).json({success:false,error:'Purchase an identifier before enabling Lightning receiving.'});
@@ -98,7 +101,7 @@ function createProfileRoutes({ publish = nostr.publishProfile, onUpdate = () => 
           // Name ownership, settled-balance debit, receipt and profile commit
           // together. Retries and profile edits never charge an existing owner.
           db.debitAccount(req.player.user_id,claimName,'identifier_purchase',IDENTIFIER_PRICE_SATS);
-          db.db.prepare('INSERT INTO identifier_purchases(name,pubkey,amount_sats) VALUES(?,?,?)').run(claimName,req.player.user_id,IDENTIFIER_PRICE_SATS);
+          db.recordIdentifierPurchase(claimName,req.player.user_id);
           chargedSats = IDENTIFIER_PRICE_SATS;
         }
         const localName = claimName || owned;
@@ -117,8 +120,8 @@ function createProfileRoutes({ publish = nostr.publishProfile, onUpdate = () => 
     let published = 0;
     try { published = await publish(event); } catch (_) { /* saved locally; client can retry */ }
     const availableSats = db.getAccountBalance(event.pubkey);
-    const receipt = chargedSats ? `Purchased ${claimName}@${DOMAIN} for 10,000 sats. Account balance: ${availableSats.toLocaleString('en-US')} sats. ` : '';
-    res.json({success:true,profile,event,claimName:db.getNip05Claim(event.pubkey),forwardingAddress:forwarding || null,published,chargedSats,priceSats:IDENTIFIER_PRICE_SATS,purchasesEnabled:!!canPurchase(),purchasesOffered:!!purchasesOffered(),availableSats,
+    const receipt = chargedSats ? `Purchased ${claimName}@${DOMAIN} for ${PRICE_TEXT}. Account balance: ${availableSats.toLocaleString('en-US')} ${PRICE_UNIT}. ` : '';
+    res.json({success:true,profile,event,claimName:db.getNip05Claim(event.pubkey),forwardingAddress:forwarding || null,published,chargedSats,priceSats:IDENTIFIER_PRICE_SATS,currency:db.MONEY_UNIT,purchasesEnabled:!!canPurchase(),purchasesOffered:!!purchasesOffered(),availableSats,
       message:receipt + (published ? 'Profile saved and published to Nostr.' : 'Profile saved here. Nostr relays did not confirm publication; save again to retry.')});
   });
   return router;

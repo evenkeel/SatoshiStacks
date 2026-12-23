@@ -62,7 +62,8 @@ test('a paused cashier offers no deposit or withdrawal', () => {
 
 test('a seated player is told to return the stack first', () => {
   const html = cashoutHTML({...ready, seated:true, canReturnStack:true, tableStackSats:100000, availableSats:50000});
-  assert.match(html, /At this table: 100,000\sgr/);
+  assert.match(html, /<li><span>At this table<\/span><span>100,000\sgr<\/span><\/li>/);
+  assert.match(html, /Return your stack to your account before withdrawing it/);
   assert.match(html, /data-action="return-table-stack"/);
   assert.doesNotMatch(html, /data-action="account-buyin"/);
 });
@@ -252,24 +253,35 @@ test('a money button never blames sign-in for a lost connection, and never does 
   }
 });
 
-test('the account and deposit screens are laid out in columns, and a dialog is centred on the table without leaving the window', () => {
+test('the account is one short column with Withdraw and History folded away; the deposit screen is in columns, and a dialog is centred on the table without leaving the window', () => {
   const { cashoutHTML, depositHTML } = require('./wallet-ui');
   const state = { rail: 'scruple', lightningStatus: 'ready', availableSats: 311112, tableStackSats: 100000, seated: true, canReturnStack: true,
     depositsEnabled: true, withdrawalsEnabled: true, userId: 'ab'.repeat(32), account: { npub: 'npub1' + 'q'.repeat(58), name: 'Allen', pubkey: 'ab'.repeat(32) },
     payments: [], transfers: [{ kind: 'deposit', amount_sats: 500000 }], scruple: { network: 'mainnet', withdrawalFeeGrains: 1000, minWithdrawalGrains: 10000 } };
   const html = cashoutHTML(state);
-  assert.match(html, /^<div class="wallet-wide"><section class="wallet-col" aria-label="Your account">/);
-  const cols = html.split('<section class="wallet-col"').slice(1);
-  assert.equal(cols.length, 3, 'account, withdraw, activity');
-  assert.match(cols[0], /Available account balance[\s\S]*Signed in as[\s\S]*Deposit Scruple[\s\S]*Return table stack to account/);
-  assert.match(cols[1], /aria-label="Withdraw"[\s\S]*id="scrupleAddress"[\s\S]*id="withdrawalAmount"[\s\S]*data-action="confirm-scruple-cashout"/);
-  assert.match(cols[2], /aria-label="Activity"[\s\S]*Account activity[\s\S]*Refresh balance/);
+  assert.match(html, /^<div class="wallet-account"><p class="wallet-amount wallet-balance-card">Available account balance/);
+  assert.doesNotMatch(html, /class="wallet-wide/, 'the account is a compact dialog, not a wide one');
+  const [top, rest] = html.split('<details class="wallet-fold" id="walletWithdraw">');
+  assert.match(top, /Available account balance[\s\S]*Signed in as[\s\S]*Deposit Scruple[\s\S]*Return table stack to account/);
+  assert.doesNotMatch(top, /Account activity|scrupleAddress|Scruple payments are connected/, 'history and the withdrawal form are not on show');
+  const [withdraw, after] = rest.split('<details class="wallet-fold" id="walletHistory">');
+  assert.match(withdraw, /^<summary>Withdraw<\/summary>[\s\S]*id="scrupleAddress"[\s\S]*id="withdrawalAmount"[\s\S]*data-action="confirm-scruple-cashout"[\s\S]*<\/details>$/);
+  const [history, foot] = after.split('</details>');
+  assert.match(history, /^<summary>History<\/summary>[\s\S]*Account activity[\s\S]*Deposit/);
+  // The disclaimer closes the account page, word for word.
+  assert.match(foot, /Satoshi Stacks is completely vibe coded\. There are likely bugs\. Do not deposit Scruple that you can't afford to lose\. Do not buy Scruple\. Mine it\.<\/p><button class="login-back-btn" data-action="refresh-cashout">Refresh balance<\/button><\/div><\/div>$/);
+  // With nothing at a table and nothing pending, the funds summary is left out.
+  assert.doesNotMatch(cashoutHTML({ ...state, seated: false, tableStackSats: 0 }), /Funds summary|Pending withdrawals/);
   assert.equal((html.match(/id="withdrawalAmount"/g) || []).length, 1);
   const deposit = depositHTML({ depositAddress: 'xsl1' + 'q'.repeat(58), network: 'mainnet', instantDepositsAll: true, account: state.account }, 0);
   assert.match(deposit, /^<div class="wallet-wide wallet-wide-deposit"><section class="wallet-col">[\s\S]*Signed in as[\s\S]*<\/section><section class="wallet-col wallet-col-qr"><div class="wallet-qr" id="scrupleDepositQR"><\/div>[\s\S]*Copy address<\/button><\/section><section class="wallet-col wallet-col-notes">[\s\S]*Back to account<\/button><\/section><\/div>$/);
 
   const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
   assert.match(app, /classList\.toggle\('wide', bodyHtml\.includes\('class="wallet-wide'\)\)/);
+  // A background refresh keeps an opened fold open, and a click on the dimmed
+  // area outside the account or profile dialog closes it.
+  assert.match(app, /querySelectorAll\('details\[id\]\[open\]'\)/);
+  assert.match(app, /if \(e\.target !== pressed\) return;\s+if \(e\.target\.id === 'walletModal'\) closeWalletModal\(\);\s+else if \(e\.target\.id === 'profileOverlay'\) profileEditor\.close\(\);/);
   const code = app.slice(app.indexOf('function walletModalOffset('), app.indexOf('function centerWalletModalOverTable('));
   const context = vm.createContext({});
   vm.runInContext(code, context);

@@ -33,11 +33,12 @@ test('with both rails, Deposit and Withdraw each get an On-chain and an Ecash ta
   assert.match(deposit, /aria-selected="true" data-action="deposit-tab-onchain"/);
 });
 
-test('the Ecash withdrawal tab asks only for an amount and says it is free', () => {
+test('the Ecash withdrawal tab asks only for an amount and says how a note works, its fee and how long it takes', () => {
   const html = cashoutHTML(both(), { withdrawTab: 'ecash' });
   assert.match(html, /aria-selected="true" data-action="withdraw-tab-ecash"/);
   assert.match(html, /id="ecashWithdrawalAmount"[^>]*min="1000" max="500000"[^>]*value="500000"/);
-  assert.match(html, /there is no fee/);
+  assert.match(html, /Copy\+paste or scan the &quot;note&quot; \(long string of text\) and paste it in the account\/wallet you want to deposit it\. 1\sgr processing fee - takes 2-3 seconds\.</);
+  assert.match(html, /Until a wallet collects a note, you can cancel it: the note stops working for anyone who has it, and the amount returns to your balance less the mint's fees\./);
   assert.match(html, /data-action="confirm-ecash-cashout"/);
   assert.doesNotMatch(html, /scrupleAddress|confirm-scruple-cashout/);
 });
@@ -88,14 +89,19 @@ test('uncollected notes are listed in the account with a way to open them; the n
     { requestId: 'req-done', status: 'collected', amountGrains: 7000, note: null },
   ];
   const html = cashoutHTML(ecashOnly({ pendingWithdrawalSats: 35000, ecash: { ...ecash, notes } }));
-  assert.match(html, /Ecash withdrawals/);
+  assert.match(html, /Notes not collected yet/);
+  // Notes that still hold money stay in the open; finished ones are under History.
+  const [open, folded] = html.split('id="walletHistory"');
+  assert.match(open, /Ready to collect[\s\S]*Being prepared/);
+  assert.doesNotMatch(open, /Collected/);
+  assert.match(folded, /Past ecash withdrawals[\s\S]*7,000\sgr<br><small>Collected/);
   assert.match(html, /30,000\sgr<br><small>Ready to collect<\/small>/);
   assert.match(html, /data-action="show-ecash-note" data-request="req-ready">Show note/);
   assert.match(html, /Being prepared/);
   assert.match(html, /Collected/);
   assert.equal((html.match(/show-ecash-note/g) || []).length, 1, 'only a ready note can be opened');
   assert.equal(html.includes(NOTE), false);
-  assert.match(html, /35,000\sgr is in ecash notes you have not collected yet/);
+  assert.match(html, /<li><span>Pending withdrawals<\/span><span>35,000\sgr<\/span><\/li>/);
   assert.doesNotMatch(html, /is on its way out/, 'uncollected notes are not described as an on-chain payment');
   assert.equal(ecashNotesHTML({ notes: [] }), '');
 });
@@ -103,7 +109,7 @@ test('uncollected notes are listed in the account with a way to open them; the n
 test('an on-chain payment and uncollected notes are told apart', () => {
   const html = cashoutHTML(both({ pendingWithdrawalSats: 50000, payments: [{ amount_sats: 20000, status: 'in_flight' }],
     ecash: { ...ecash, notes: [{ requestId: 'r1', status: 'ready', amountGrains: 30000, note: NOTE }] } }));
-  assert.match(html, /30,000\sgr is in ecash notes/);
+  assert.match(html, /Notes not collected yet[\s\S]*30,000\sgr<br><small>Ready to collect/);
   assert.match(html, /20,000\sgr is on its way out/);
 });
 
@@ -114,7 +120,8 @@ test('the note screen shows the note with Copy and a QR code, and warns that it 
   assert.match(html, /id="ecashNoteQR"/);
   assert.match(html, /data-action="copy-ecash-note"/);
   assert.match(html, /This note is money/);
-  assert.match(html, /until your wallet has collected it/);
+  assert.match(html, /Until a wallet collects a note, you can cancel it/);
+  assert.match(html, /Copy\+paste or scan the &quot;note&quot; \(long string of text\) and paste it in the account\/wallet you want to deposit it\. /);
   assert.match(html, /data-action="refresh-cashout">Back to account/);
 });
 
@@ -124,28 +131,31 @@ test('whatever the server sends is escaped', () => {
   assert.doesNotMatch(cashoutHTML(ecashOnly({ ecash: { ...ecash, notes: [{ requestId: evil, status: 'ready', amountGrains: 1000, note: 'x' }] } })), /<img/);
 });
 
-test('a ready note can be cancelled from the list and from the note screen; the mint fee is stated', () => {
+test('a ready note can be cancelled from the list and from the note screen, which say what cancelling does and costs', () => {
   const notes = [
     { requestId: 'req-ready', status: 'ready', amountGrains: 30000, note: NOTE },
     { requestId: 'req-cancelling', status: 'cancelling', amountGrains: 5000, note: null },
   ];
   const list = ecashNotesHTML({ notes });
-  assert.match(list, /data-action="cancel-ecash-note" data-request="req-ready">Cancel/);
+  assert.match(list, /data-action="cancel-ecash-note" data-request="req-ready" title="The note stops working and the amount returns to your balance">Cancel</);
+  assert.doesNotMatch(list + ecashNoteHTML({ requestId: 'req-ready', amountGrains: 30000, note: NOTE }, 'testnet', { swapFeeGrains: 1 }), /destroy/i);
   assert.equal((list.match(/cancel-ecash-note/g) || []).length, 1, 'only a ready note can be cancelled');
   assert.match(list, /Being cancelled/);
   const screen = ecashNoteHTML({ requestId: 'req-ready', amountGrains: 30000, note: NOTE }, 'testnet', { swapFeeGrains: 1 });
-  assert.match(screen, /data-action="cancel-ecash-note" data-request="req-ready">Cancel this withdrawal/);
-  assert.match(screen, /The mint charges a 1\sgr processing fee\./);
+  assert.match(screen, /data-action="cancel-ecash-note" data-request="req-ready">Cancel withdrawal</);
+  assert.match(screen, /the note stops working for anyone who has it, and the amount returns to your balance less 2\sgr in mint fees\./);
+  assert.match(screen, /1\sgr processing fee - takes 2-3 seconds\./);
   const withFee = cashoutHTML(ecashOnly({ ecash: { ...ecash, swapFeeGrains: 1 } }));
-  assert.match(withFee, /It is ready in a few seconds\. The mint charges a 1\sgr processing fee\. Only your available/);
-  assert.doesNotMatch(withFee, /there is no fee/);
+  assert.match(withFee, /deposit it\. 1\sgr processing fee - takes 2-3 seconds\./);
+  assert.doesNotMatch(withFee, /No fee/);
+  assert.match(cashoutHTML(ecashOnly({ ecash: { ...ecash, swapFeeGrains: 3 } })), /deposit it\. 3\sgr processing fee - takes/, 'the fee is the mint\'s own, whatever it is');
   // Where the house puts the mint's fee inside the note, the player is told they get the full amount.
   const covered = cashoutHTML(ecashOnly({ ecash: { ...ecash, swapFeeGrains: 1, coversCollectFee: true } }));
-  assert.match(covered, /there is no fee: the note also covers what the mint charges your wallet to import it, so you receive the full amount/);
-  assert.doesNotMatch(covered, /The mint charges a/);
+  assert.match(covered, /deposit it\. No fee - takes 2-3 seconds\./);
+  assert.doesNotMatch(covered, /processing fee/);
   const coveredNote = ecashNoteHTML({ requestId: 'req-ready', amountGrains: 30000, collectFeeGrains: 1, note: NOTE }, 'mainnet', { swapFeeGrains: 1 });
   assert.match(coveredNote, /The note holds 1\sgr extra to pay the mint's import fee, so your wallet receives the full 30,000\sgr/);
-  assert.doesNotMatch(coveredNote, /The mint charges a/);
+  assert.doesNotMatch(coveredNote, /processing fee/);
 });
 
 test('the waiting screen says how many payments are in front, then goes back to the working line', () => {
@@ -165,7 +175,7 @@ test('the account panel says how to reach a person', () => {
 test('a withdrawal waiting for ecash is labelled, can be cancelled, and the form offers only what the site can pay', () => {
   const list = ecashNotesHTML({ notes: [{ requestId: 'req-waiting', status: 'waiting', amountGrains: 40000, note: null }] });
   assert.match(list, /Waiting: the site is short of ecash right now/);
-  assert.match(list, /data-action="cancel-ecash-note" data-request="req-waiting">Cancel/);
+  assert.match(list, /data-action="cancel-ecash-note" data-request="req-waiting"[^>]*>Cancel</);
   const capped = cashoutHTML(ecashOnly({ ecash: { ...ecash, payableGrains: 120000 } }));
   assert.match(capped, /The site can pay up to 120,000\sgr as ecash right now\./);
   assert.match(capped, /id="ecashWithdrawalAmount"[^>]*max="120000"[^>]*value="120000"/);

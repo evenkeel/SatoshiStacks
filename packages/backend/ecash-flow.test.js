@@ -149,9 +149,10 @@ test('a player deposits a note, sees the balance, withdraws a note and sees it c
     const queued = await result;
     assert.equal(queued.status, 'ready');
     assert.deepEqual(places, [{ requestId: 'cashout-request-line', ahead: 1 }, { requestId: 'cashout-request-line', ahead: 0 }]);
-    // Taken back, so the account is as it was.
+    // Taken back: the account is as it was, less the mint's two fees for the round trip.
     const undone = await request(a, 'ecash-cashout-cancel', { ...mine, requestId: 'cashout-request-line' }, 'ecash-cancel-result');
     assert.equal(undone.status, 'cancelled');
+    assert.equal(undone.cancelFeeGrains, 2);
     assert.equal(places.length, 2, 'nothing waits in an empty line');
     a.off('ecash-queue');
 
@@ -162,7 +163,7 @@ test('a player deposits a note, sees the balance, withdraws a note and sees it c
     state = await request(a, 'wallet-state-request', mine, 'wallet-state');
     assert.equal('ecash' in state, false);
     assert.equal('onchain' in state.scruple, false);
-    assert.equal(db.getAccountBalance(alice), 35000);
+    assert.equal(db.getAccountBalance(alice), 34998);
   } finally {
     for (const s of clients) s.close();
     await new Promise(resolve => io.close(resolve));

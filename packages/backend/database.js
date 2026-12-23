@@ -178,6 +178,9 @@ function createEcashSchema() {
   try { db.exec('ALTER TABLE xsl_ecash_withdrawals ADD COLUMN cancel_requested_at INTEGER'); } catch (_) { /* already there */ }
   // The cancelled note's key (as deposits know notes), so it can never be deposited afterwards.
   try { db.exec('ALTER TABLE xsl_ecash_withdrawals ADD COLUMN cancel_note_key TEXT'); } catch (_) { /* already there */ }
+  // What a player paid to cancel a note: the mint's fees for making it and for
+  // taking it back. Kept from the refund, so it is the site's revenue in the books.
+  try { db.exec('ALTER TABLE xsl_ecash_withdrawals ADD COLUMN cancel_fee_charged INTEGER'); } catch (_) { /* already there */ }
   // What the house adds to the note so the player's wallet, which pays the mint's
   // fee when it imports the note, ends up with the full amount. Written down
   // before the note is made; empty on notes made before the house covered it.
@@ -1144,6 +1147,22 @@ db.exec(`
     amount_sats INTEGER NOT NULL CHECK(amount_sats = 10000),
     created_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
   );
+  -- The same receipt where accounts hold Scruple: a username costs 1,000,000 grains.
+  CREATE TABLE IF NOT EXISTS xsl_identifier_purchases (
+    name TEXT PRIMARY KEY COLLATE NOCASE REFERENCES nip05_claims(name),
+    pubkey TEXT NOT NULL UNIQUE REFERENCES players(user_id),
+    amount_sats INTEGER NOT NULL CHECK(amount_sats = 1000000),
+    created_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+  );
+  -- The stack a player last took away from a real-money table, and when: a
+  -- return inside the anti-ratholing window must bring at least that much back.
+  CREATE TABLE IF NOT EXISTS table_departures (
+    user_id TEXT NOT NULL,
+    table_id TEXT NOT NULL,
+    stack INTEGER NOT NULL CHECK(stack >= 0),
+    left_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, table_id)
+  );
   CREATE TABLE IF NOT EXISTS identifier_forwarding (
     pubkey TEXT PRIMARY KEY REFERENCES nip05_claims(pubkey),
     address TEXT,
@@ -1284,10 +1303,32 @@ function sumDepositsReceived() {
   return db.prepare(`SELECT COALESCE(SUM(amount_sats),0) AS t FROM ${LEDGER} WHERE direction='deposit'
     AND status IN ('settled','settled_unseated','credited','withdrawn','refund_pending','amount_mismatch')`).get().t;
 }
-// Sats players spent on the site itself: no longer owed to anyone.
+// What players spent on the site itself (usernames), in the site's own
+// currency: no longer owed to anyone.
+const IDENTIFIER_PRICE = MONEY_PREFIX ? 1000000 : 10000;
 function sumIdentifierRevenue() {
-  if (MONEY_PREFIX) return 0;
-  return db.prepare('SELECT COALESCE(SUM(amount_sats),0) AS t FROM identifier_purchases').get().t;
+  return db.prepare(`SELECT COALESCE(SUM(amount_sats),0) AS t FROM ${MONEY_PREFIX}identifier_purchases`).get().t;
+}
+// The receipt for a username. Call inside the transaction that debits the account.
+function recordIdentifierPurchase(name, pubkey) {
+  db.prepare(`INSERT INTO ${MONEY_PREFIX}identifier_purchases(name,pubkey,amount_sats) VALUES(?,?,?)`).run(name, pubkey, IDENTIFIER_PRICE);
+}
+function recordTableDeparture(userId, tableId, stack) {
+  db.prepare(`INSERT INTO table_departures(user_id,table_id,stack,left_at) VALUES(?,?,?,?)
+    ON CONFLICT(user_id,table_id) DO UPDATE SET stack=excluded.stack,left_at=excluded.left_at`)
+    .run(userId, tableId, Math.max(0, Math.trunc(Number(stack) || 0)), Math.floor(Date.now() / 1000));
+}
+function clearTableDeparture(userId, tableId) {
+  db.prepare('DELETE FROM table_departures WHERE user_id=? AND table_id=?').run(userId, tableId);
+}
+function getTableDeparture(userId, tableId) {
+  return db.prepare('SELECT stack,left_at FROM table_departures WHERE user_id=? AND table_id=?').get(userId, tableId) || null;
+}
+// Mint fees players paid for cancelling ecash withdrawals: no longer owed to anyone.
+function sumEcashCancelFees() {
+  if (!MONEY_PREFIX) return 0;
+  try { return db.prepare('SELECT COALESCE(SUM(cancel_fee_charged),0) AS t FROM xsl_ecash_withdrawals').get().t; }
+  catch (_) { return 0; } // a site without the ecash tables
 }
 // Grains the house has taken as rake: no longer owed to anyone.
 function sumRake() {
@@ -1471,7 +1512,8 @@ module.exports = {
   sumSettledDeposits,
   sumSucceededWithdrawals,
   sumDepositsReceived,
-  sumIdentifierRevenue,
+  sumIdentifierRevenue, recordIdentifierPurchase, IDENTIFIER_PRICE,
+  recordTableDeparture, getTableDeparture, clearTableDeparture, sumEcashCancelFees,
   sumRake,
   accountHistoryMismatches,
   sumHeldDeposits,

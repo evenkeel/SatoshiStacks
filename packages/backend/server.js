@@ -126,9 +126,11 @@ app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "https://cdnjs.cloudflare.com", "https://esm.sh"],
-      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
-      fontSrc: ["'self'", "https://fonts.gstatic.com"],
+      // Every script, style and font is served from this site: no CDN can
+      // change the code that handles sessions, keys and withdrawals.
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      fontSrc: ["'self'"],
       connectSrc: ["'self'", "wss:", "ws:"],
       imgSrc: ["'self'", "data:", "blob:", "https:"],
     }
@@ -232,9 +234,10 @@ app.use('/api', apiRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/profile', createProfileRoutes({
-  canPurchase: () => config.REALMONEY_ENABLED && walletReady && !!payments && !payments.breakerState().tripped,
-  // Usernames are priced in sats, so they are not offered while accounts hold Scruple.
-  purchasesOffered: () => !config.SCRUPLE_ENABLED,
+  // A username is paid for from the account balance, in the site's own money:
+  // sats on the bitcoin site, grains (deposited as ecash) on the Scruple site.
+  canPurchase: () => (config.REALMONEY_ENABLED || config.SCRUPLE_ENABLED) && walletReady && !!payments && !payments.breakerState().tripped,
+  purchasesOffered: () => true,
   onUpdate(pubkey, profile) {
   const name = profile.display_name || profile.name || pubkey.slice(0,12);
   for (const [tableId, game] of games) {
@@ -562,7 +565,10 @@ if (config.SCRUPLE_ENABLED) {
 
 // ==================== START ====================
 
-mayStart.then(() => server.listen(config.PORT, () => {
+// Reached through nginx only: listening on the loopback address means nobody
+// can connect straight to the port and forge the X-Forwarded-For the rate
+// limits and bans rely on. Set HOST=0.0.0.0 only behind another trusted proxy.
+mayStart.then(() => server.listen(config.PORT, config.HOST, () => {
   console.log(`🃏 SatoshiStacks server running on port ${config.PORT}`);
   console.log(`WebSocket ready for connections`);
   nostr.publishStartupEvents();
