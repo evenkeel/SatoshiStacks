@@ -4,22 +4,27 @@
 #   /root/scruple-go-live.sh <release short sha>
 #
 # Before this runs: the release is unpacked under /opt/satoshistacks-releases,
-# its dependencies are installed and its tests have passed there; the Scruple
-# node is synced; the signing helper is installed; and the owner has created
-# the hot wallet with create-scruple-hot-wallet.sh.
+# its dependencies are installed and its tests have passed there; the ecash
+# helper is installed; and the owner has created the house ecash wallet with
+# create-scruple-ecash-wallet.sh.
+#
+# Ecash is the site's only way in and out. This script needs no Scruple node
+# and no on-chain hot wallet, and it takes their settings (and the hot wallet's
+# passphrase) out of the new release's .env. What is left on the server from
+# the on-chain days is not touched: see the runbook, "Retiring the node".
 #
 # It checks all of that, refuses to run while anyone is seated, backs up the
 # database, the manifest and the PM2 and Nginx configuration, switches PM2 to
 # the new release, waits for the wallet to report ready, and goes back to the
 # previous release by itself if it does not. Only then does it touch Nginx.
 #
-# Ecash: when the house ecash wallet exists (create-scruple-ecash-wallet.sh),
-# the release is started with ecash on, against the mint named below.
+#   CHECK_ONLY=1 /root/scruple-go-live.sh <sha>   runs the checks and changes
+#   nothing: no backup, no switch. It may name the running release.
 #
 # Settings: lines of KEY=value in /root/satoshistacks-settings.env replace the
 # same keys in the release's .env (or are added). It is how a setting is turned
-# on or changed for a release, for example ALERT_NOSTR_NPUB or
-# SCRUPLE_ONCHAIN_ENABLED=false. The file stays in place for later releases.
+# on or changed for a release, for example ALERT_NOSTR_NPUB. The file stays in
+# place for later releases.
 #
 # RESET_BREAKER=1 /root/scruple-go-live.sh <sha> also resets the circuit breaker
 # once the new release answers. Only for a breaker whose cause the operator has
@@ -35,10 +40,6 @@ REL=$ROOT/$SHORT
 RUNTIME=/opt/satoshistacks-runtimes/node-v24.22.2-linux-x64
 APP_USER=satoshistacks
 DB=/var/lib/satoshistacks/demo/satoshistacks.db
-WALLET=/var/lib/satoshistacks/scruple/hot-wallet.json
-PASSFILE=/root/scruple-hot-wallet.passphrase
-COOKIE=/var/lib/scruple/mainnet/.cookie
-TELLER=/opt/scruple-teller/scruple-teller
 NGINX_SITE=/etc/nginx/sites-available/satoshistacks
 TABLE_ROUTE=silo1m
 ECASH_TELLER=/opt/scruple-ecash-teller/scruple-ecash-teller
@@ -52,7 +53,6 @@ BACKUP=/var/backups/satoshistacks/release-$STAMP
 
 say()  { echo "[go-live] $*"; }
 fail() { echo "[go-live] STOPPED: $*" >&2; exit 1; }
-rpc()  { curl -fsS -m 10 -X POST -H "X-Scruple-Cookie: $(cat "$COOKIE")" -H 'Content-Type: application/json' http://127.0.0.1:18332/ -d "$1"; }
 
 # ---- 1. Everything that must already be true ---------------------------------
 [ "$(id -u)" -eq 0 ] || fail "run as root"
@@ -61,36 +61,18 @@ rpc()  { curl -fsS -m 10 -X POST -H "X-Scruple-Cookie: $(cat "$COOKIE")" -H 'Con
 SHA=$(cat "$REL/RELEASE_SHA")
 PREV=$(python3 -c "import json;print(json.load(open('$ROOT/current-release.json'))['release'])")
 [ -f "$PREV/packages/backend/.env" ] || fail "the running release has no .env to carry over"
-[ "$PREV" != "$REL" ] || fail "$REL is already the running release"
-[ -x "$TELLER" ] || fail "the signing helper is not installed"
-[ -f "$WALLET" ] || fail "the hot wallet has not been created yet (the owner runs create-scruple-hot-wallet.sh)"
-[ -s "$PASSFILE" ] || fail "the wallet passphrase file is missing"
-[ "$(stat -c %U "$WALLET")" = "$APP_USER" ] || fail "the hot wallet is not owned by $APP_USER"
-systemctl is-active --quiet scruple-node || fail "the Scruple node is not running"
-INFO=$(rpc '{"method":"info","params":{}}') || fail "the Scruple node does not answer"
-python3 - "$INFO" <<'PY' || fail "the Scruple node is not ready (network, sync, peers or txindex)"
-import json, sys
-i = json.loads(sys.argv[1])["result"]
-ok = i["network"] == "mainnet" and i["txindex"] and i["connected_peers"] >= 1 and i["header_height"] <= i["height"] + 1 and i["height"] > 0
-print(f"[go-live] node: height {i['height']}, {i['connected_peers']} peers")
-sys.exit(0 if ok else 1)
-PY
-# The helper must be able to open the wallet as the app's user.
-runuser -u "$APP_USER" -- env -i PATH=/usr/local/bin:/usr/bin:/bin SCRUPLE_PASSPHRASE="$(cat "$PASSFILE")" \
-  "$TELLER" addresses --wallet "$WALLET" --network mainnet | grep -q '"ok":true' || fail "the signing helper cannot open the hot wallet as $APP_USER"
-say "the signing helper opens the hot wallet"
-# Ecash, where its wallet has been made: the helper must open it as the app's user.
-ECASH=0
-if [ -f "$ECASH_WALLET/wallet.json" ]; then
-  [ -x "$ECASH_TELLER" ] || fail "the ecash helper is not installed"
-  [ -s "$ECASH_PASSFILE" ] && [ -s "$ECASH_KEYFILE" ] || fail "the ecash passphrase or note key file is missing"
-  grep -q SCRUPLE_ECASH_ENABLED "$REL/packages/backend/config.js" || fail "release $REL does not know ecash"
-  runuser -u "$APP_USER" -- env -i PATH=/usr/local/bin:/usr/bin:/bin SCRUPLE_ECASH_PASSPHRASE="$(cat "$ECASH_PASSFILE")" \
-    "$ECASH_TELLER" balance --network mainnet --mint "$ECASH_MINT" --federation "$ECASH_FEDERATION" --wallet-dir "$ECASH_WALLET" \
-    | grep -q '"ok":true' || fail "the ecash helper cannot open the house ecash wallet as $APP_USER (or the mint does not answer)"
-  ECASH=1
-  say "the ecash helper opens the house ecash wallet"
-fi
+[ "${CHECK_ONLY:-0}" = 1 ] || [ "$PREV" != "$REL" ] || fail "$REL is already the running release"
+# The release must be an ecash-only one: an older release would look for a node.
+grep -q 'on-chain deposits and withdrawals have been removed' "$REL/packages/backend/config.js" \
+  || fail "release $REL still expects the on-chain rail; this script only starts ecash-only releases"
+# The house ecash wallet: the helper must open it as the app's user, and the mint must answer.
+[ -f "$ECASH_WALLET/wallet.json" ] || fail "the house ecash wallet has not been created yet (the owner runs create-scruple-ecash-wallet.sh)"
+[ -x "$ECASH_TELLER" ] || fail "the ecash helper is not installed"
+[ -s "$ECASH_PASSFILE" ] && [ -s "$ECASH_KEYFILE" ] || fail "the ecash passphrase or note key file is missing"
+runuser -u "$APP_USER" -- env -i PATH=/usr/local/bin:/usr/bin:/bin SCRUPLE_ECASH_PASSPHRASE="$(cat "$ECASH_PASSFILE")" \
+  "$ECASH_TELLER" balance --network mainnet --mint "$ECASH_MINT" --federation "$ECASH_FEDERATION" --wallet-dir "$ECASH_WALLET" \
+  | grep -q '"ok":true' || fail "the ecash helper cannot open the house ecash wallet as $APP_USER (or the mint does not answer)"
+say "the ecash helper opens the house ecash wallet"
 # Nobody may be seated or in a hand.
 TABLES=$(curl -fsS -m 10 http://127.0.0.1:3001/api/tables) || fail "the running site does not answer"
 python3 - "$TABLES" <<'PY' || fail "players are seated or a hand is running; try again later"
@@ -99,6 +81,7 @@ tables = json.loads(sys.argv[1])["tables"]
 sys.exit(0 if all(t["playerCount"] == 0 and not t["handInProgress"] for t in tables) else 1)
 PY
 say "no players seated"
+if [ "${CHECK_ONLY:-0}" = 1 ]; then say "checks passed; nothing was changed (CHECK_ONLY=1)"; exit 0; fi
 
 # ---- 2. Backups -----------------------------------------------------------------
 install -d -m 700 "$BACKUP"
@@ -119,19 +102,11 @@ ENVFILE=$REL/packages/backend/.env
 cp -p "$PREV/packages/backend/.env" "$ENVFILE"
 # No site-wide cap on what players may hold or withdraw (earlier releases set one).
 sed -i '/^SCRUPLE_HOT_WALLET_CAP_GRAINS=/d; /^SCRUPLE_MAX_WITHDRAWAL_GRAINS=/d' "$ENVFILE"
-if ! grep -q '^SCRUPLE_NETWORK=' "$ENVFILE"; then
-  {
-    echo
-    echo "# ==================== SCRUPLE (added $STAMP) ===================="
-    echo "SCRUPLE_NETWORK=mainnet"
-    echo "SCRUPLE_RPC=127.0.0.1:18332"
-    echo "SCRUPLE_COOKIE_FILE=$COOKIE"
-    echo "SCRUPLE_WALLET_PATH=$WALLET"
-    echo "SCRUPLE_TELLER_PATH=$TELLER"
-    printf 'SCRUPLE_PASSPHRASE=%s\n' "$(cat "$PASSFILE")"
-  } >> "$ENVFILE"
-fi
-if [ "$ECASH" -eq 1 ] && ! grep -q '^SCRUPLE_ECASH_ENABLED=' "$ENVFILE"; then
+# Nothing on-chain is used any more: the node's address and cookie, the hot
+# wallet and its helper, and the hot wallet's passphrase leave the app's settings.
+sed -i -E '/^SCRUPLE_(RPC|COOKIE_FILE|WALLET_PATH|TELLER_PATH|PASSPHRASE|ONCHAIN_ENABLED)=/d; /^# =+ SCRUPLE \(added [0-9TZ]+\) =+$/d' "$ENVFILE"
+grep -q '^SCRUPLE_NETWORK=' "$ENVFILE" || echo "SCRUPLE_NETWORK=mainnet" >> "$ENVFILE"
+if ! grep -q '^SCRUPLE_ECASH_ENABLED=' "$ENVFILE"; then
   {
     echo
     echo "# ==================== SCRUPLE ECASH (added $STAMP) ===================="
@@ -149,6 +124,8 @@ if [ -f "$SETTINGS" ]; then
   while IFS= read -r line; do
     case "$line" in ''|'#'*) continue;; esac
     key=${line%%=*}
+    # A leftover from when the chain could be switched off; there is no chain now.
+    [ "$key" = SCRUPLE_ONCHAIN_ENABLED ] && continue
     printf '%s' "$key" | grep -Eq '^[A-Z][A-Z0-9_]*$' || fail "bad line in $SETTINGS: $key"
     sed -i "/^$key=/d" "$ENVFILE"
     printf '%s\n' "$line" >> "$ENVFILE"

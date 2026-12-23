@@ -4,6 +4,44 @@ How the Scruple table takes deposits and pays withdrawals, how to set it up, and
 what to do when something sticks. Lightning is unchanged and described in
 [lightning-runbook.md](lightning-runbook.md).
 
+> **Since 23 December 2026 ecash is the only way in and out** (release
+> `e558bcd`). The app does not use a Scruple node or an on-chain hot wallet, and
+> `scruple-go-live.sh` no longer checks for either. The on-chain parts of this
+> runbook (deposit addresses, confirmations, the hot wallet, its float and its
+> helper) describe how the site worked before and are kept for the record. The
+> "Ecash" section is how it works now.
+
+## Retiring the node
+
+Nothing the site does needs the Scruple node (`scruple-node.service`,
+`/opt/scruple`, `/var/lib/scruple`) or the signing helper (`/opt/scruple-teller`).
+They can be stopped and removed whenever the owner chooses:
+
+```bash
+systemctl disable --now scruple-node
+```
+
+Before anything is deleted, mind what the old hot wallet still holds:
+
+- `/var/lib/satoshistacks/scruple/hot-wallet.json` and its passphrase
+  (`/root/scruple-hot-wallet.passphrase`) control the grains left on-chain from
+  the on-chain days: 911,772 at the float address, and the 4,999,394 of change
+  the 22 December record describes. They are the owner's, not the players', and
+  the site does not count them. **Keep the wallet file and the passphrase**
+  (or the owner's own backup of that key) until those grains have been moved.
+  Stopping the node does not touch them; moving them needs a node or the
+  owner's Scruple app, which holds the same key.
+- From the first release made with the new go-live script, the hot wallet's
+  passphrase and the node's settings are no longer in the app's `.env`. Older
+  release folders still carry them in theirs.
+- Going back to a release older than `001ccf2` (the eighteenth, "ecash only",
+  22 December) would need the node again. That one and every release since
+  (`b17d849`, `da41b96`, `6bf47c9`, `e558bcd`) run without it.
+
+`CHECK_ONLY=1 /root/scruple-go-live.sh <sha>` runs the script's checks and
+changes nothing; it is the way to confirm a release can go live after the node
+is gone.
+
 ## What runs
 
 | Piece | What it does |
