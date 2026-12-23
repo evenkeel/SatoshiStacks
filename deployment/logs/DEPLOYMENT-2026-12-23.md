@@ -67,11 +67,19 @@ To undo it as well:
 The new tables and column are ignored by the previous release. A cancellation
 made on this release keeps its smaller refund after a rollback.
 
+## A key removed from the server, 16:58 UTC
+
+`/root/.ssh/authorized_keys` held a key labelled `claude-hashboards-recon`
+(ED25519, `SHA256:777dQ/zv9rS8uGAka4kDdIh0UihqC6Tgj7Gvs6eGA+o`). The owner did
+not recognise it and this project stands alone from Hashboards, so it was
+removed. In the last 30 days it had logged in as root six times, all on 13
+December between 15:16 and 15:23 UTC, from `68.106.84.93`. The file before
+the change is kept at `/root/.ssh/authorized_keys.before-revoke-20261223T165823Z`.
+Three keys remain: one with no label, `allens-imac-satoshistacks` and
+`allen@hoss`.
+
 ## Still open
 
-- `/root/.ssh/authorized_keys` holds a key labelled `claude-hashboards-recon`.
-  This project is meant to stand alone from Hashboards; the owner decides
-  whether it stays.
 - `scruple-go-live.sh` still expects `proxy_pass http://localhost:3001;` in the
   home page block. Changing that block to `127.0.0.1` needs the script changed
   with it.
