@@ -15,11 +15,14 @@ what to do when something sticks. Lightning is unchanged and described in
 
 Nothing the site does needs the Scruple node (`scruple-node.service`,
 `/opt/scruple`, `/var/lib/scruple`) or the signing helper (`/opt/scruple-teller`).
-They can be stopped and removed whenever the owner chooses:
+The owner stopped and disabled the node on 23 December 2026 at 23:48 UTC with:
 
 ```bash
 systemctl disable --now scruple-node
 ```
+
+Its program and chain data are still on the server and can be removed whenever
+the owner chooses. `systemctl enable --now scruple-node` starts it again.
 
 Before anything is deleted, mind what the old hot wallet still holds:
 

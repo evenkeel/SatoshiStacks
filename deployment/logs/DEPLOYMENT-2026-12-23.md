@@ -123,9 +123,26 @@ and changed nothing (same release, no new backup, site healthy); the older
 release will be the first), and the script with the node actually stopped; it
 no longer contains any reference to the node.
 
-The node was **not** stopped or removed: it still runs. See the runbook,
-"Retiring the node", for the command and for what to keep (the hot wallet file
-and its passphrase, which control the owner's grains still on-chain).
+At that point the node was still running. See the runbook, "Retiring the
+node", for what to keep (the hot wallet file and its passphrase, which control
+the owner's grains still on-chain).
+
+## The node retired, 23:48 UTC
+
+The owner ran `systemctl disable --now scruple-node`. The service stopped
+cleanly at 23:48:46 UTC and is disabled, so it does not start on a reboot.
+
+Checked at 23:49 UTC: the service is `inactive` and `disabled`; the app is
+online with no restarts; `/health` answers ok with the house wallet ready; the
+public page loads. Not checked: a deposit or withdrawal, or a go-live run, with
+the node stopped.
+
+Only the service is off. The node's program and chain data are still on the
+server, and so are `/var/lib/satoshistacks/scruple/hot-wallet.json` and
+`/root/scruple-hot-wallet.passphrase`. Keep those two until the owner's on-chain
+grains (911,772 at the float address plus 4,999,394 of change) are moved.
+
+To start it again: `systemctl enable --now scruple-node`.
 
 ## Rollback of the twenty-first release
 
