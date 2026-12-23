@@ -857,12 +857,16 @@ function createScruplePayments(deps) {
   function booksReport() {
     const received = db.sumDepositsReceived();
     const paidOut = db.sumSucceededWithdrawals();
-    const revenue = db.sumIdentifierRevenue() + db.sumRake() + (db.sumEcashCancelFees?.() || 0);
-    const expectedOwed = received - paidOut - revenue;
+    // The site's own income: rake and usernames. Nothing from payments.
+    const revenue = db.sumIdentifierRevenue() + db.sumRake();
+    // Mint fees players paid on cancelled ecash withdrawals. The grains went to
+    // the mint, not to the site: they are no longer owed, and they are not income.
+    const mintFees = db.sumEcashCancelFees?.() || 0;
+    const expectedOwed = received - paidOut - revenue - mintFees;
     const owed = totalOwed();
     const accounts = db.accountHistoryMismatches();
     const unbackedAccountSats = accounts.reduce((sum, a) => sum + Math.max(0, a.diffSats), 0);
-    return { received, paidOut, revenue, expectedOwed, owed, differenceSats: owed - expectedOwed, unbackedAccountSats,
+    return { received, paidOut, revenue, mintFees, expectedOwed, owed, differenceSats: owed - expectedOwed, unbackedAccountSats,
       accounts: accounts.map(a => ({ ...a, userId: String(a.userId).slice(0, 12) })) };
   }
   function booksCheck() {

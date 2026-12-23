@@ -1,19 +1,19 @@
 'use strict';
-// The Scruple account screens: amounts in grains, an on-chain deposit address,
-// and an address-and-amount withdrawal form. No bitcoin wording or symbols.
+// The Scruple account screens: amounts in grains, ecash in and out, and no
+// on-chain address or form anywhere. No bitcoin wording or symbols.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const amounts = require('./amounts');
-const {cashoutHTML, depositHTML, incomingHTML} = require('./wallet-ui');
+const {cashoutHTML, ecashDepositHTML} = require('./wallet-ui');
+const walletUI = require('./wallet-ui');
 
-const address = 'xsl1p' + 'q'.repeat(58);
-const scruple = {network:'mainnet', depositAddress:address, depositConfirmations:2, minDepositGrains:5000, incoming:[],
-  withdrawalFeeGrains:1000, minWithdrawalGrains:10000, maxWithdrawalGrains:10000000, withdrawalConfirmations:2};
+const scruple = {network:'mainnet', onchain:false};
+const ecash = {depositsEnabled:true, withdrawalsEnabled:true, minDepositGrains:1000, minWithdrawalGrains:10000, maxWithdrawalGrains:10000000, swapFeeGrains:1, notes:[]};
 const words = html => html.replace(/<[^>]*>/g, ' '); // what the player reads, without markup
 const ready = {rail:'scruple', currency:'grains', realMoney:true, lightningStatus:'ready', depositsEnabled:true, withdrawalsEnabled:true,
-  userId:'ab'.repeat(32), availableSats:150000, tableStackSats:0, payments:[], transfers:[], scruple};
+  userId:'ab'.repeat(32), availableSats:150000, tableStackSats:0, payments:[], transfers:[], scruple, ecash};
 
 test('grains are shown as "gr" and as whole coins, never with a bitcoin sign', () => {
   assert.equal(amounts.format(150000, 'grains'), '150,000\u00a0gr');
@@ -28,16 +28,17 @@ test('grains are shown as "gr" and as whole coins, never with a bitcoin sign', (
   assert.equal(amounts.name('sats'), 'bitcoin');
 });
 
-test('the Scruple account view offers deposit, buy-in and an address withdrawal', () => {
+test('the Scruple account view offers Deposit and a green Withdraw side by side, both by ecash, and no buy-in', () => {
   const html = cashoutHTML(ready);
   assert.match(html, /150,000\sgr/);
   assert.match(html, /0\.0015\sXSL/);
-  assert.match(html, /data-action="account-deposit"[^>]*>Deposit Scruple/);
-  assert.match(html, /data-action="account-buyin"/);
-  assert.match(html, /id="scrupleAddress"[^>]*placeholder="xsl1…"/);
-  assert.match(html, /id="withdrawalAmount"[^>]*wallet-grains-input[^>]*min="10000"[^>]*max="150000"/);
-  assert.match(html, /network fee of 1,000\sgr/);
-  assert.match(html, /data-action="confirm-scruple-cashout"/);
+  assert.match(html, /<div class="wallet-row wallet-actions"><button class="wallet-btn" data-action="account-deposit">Deposit ecash<\/button><button type="button" class="wallet-btn wallet-btn-withdraw" data-action="toggle-withdraw" aria-controls="walletWithdraw" aria-expanded="false">Withdraw<\/button><\/div>/);
+  assert.doesNotMatch(html, /account-buyin|Buy in at this table|Buy back in/, 'buying in is done at the table, by choosing a seat');
+  const css = fs.readFileSync(require.resolve('../interface.css'), 'utf8');
+  assert.match(css, /:is\(\.wallet-btn\.wallet-btn-withdraw, #no-such-id\) \{ --cap: var\(--mint\); --cap-edge: var\(--mint-deep\);/, 'the Withdraw button is green');
+  assert.match(css, /\.wallet-fold-form > summary \{ display: none; \}/, 'its form has no second heading');
+  assert.match(html, /id="ecashWithdrawalAmount"[^>]*wallet-grains-input[^>]*min="10000"[^>]*max="150000"/);
+  assert.match(html, /data-action="confirm-ecash-cashout"/);
   assert.doesNotMatch(words(html), /₿|bitcoin|Lightning|invoice|sats/i);
   assert.doesNotMatch(html, /confirm-cashout"|confirm-pasted-cashout/, 'Lightning withdrawal buttons never appear');
 });
@@ -45,19 +46,24 @@ test('the Scruple account view offers deposit, buy-in and an address withdrawal'
 test('withdrawals are capped by the per-payment limit and hidden below the minimum', () => {
   assert.match(cashoutHTML({...ready, availableSats:50000000}), /max="10000000"/);
   const small = cashoutHTML({...ready, availableSats:9000});
-  assert.doesNotMatch(small, /confirm-scruple-cashout/);
-  assert.match(small, /smallest withdrawal is 10,000\sgr/);
+  assert.doesNotMatch(small, /confirm-ecash-cashout/);
+  assert.match(small, /smallest ecash withdrawal is 10,000\sgr/);
   const empty = cashoutHTML({...ready, availableSats:0});
-  assert.doesNotMatch(empty, /confirm-scruple-cashout|account-buyin/);
+  assert.doesNotMatch(empty, /confirm-ecash-cashout|account-buyin/);
   assert.match(empty, /No funds are available to withdraw/);
 });
 
 test('a paused cashier offers no deposit or withdrawal', () => {
-  const html = cashoutHTML({...ready, depositsEnabled:false, withdrawalsEnabled:false});
+  const html = cashoutHTML({...ready, ecash:{...ecash, depositsEnabled:false, withdrawalsEnabled:false}});
   assert.match(html, /data-action="account-deposit" disabled/);
   assert.match(html, /New deposits are paused/);
-  assert.doesNotMatch(html, /confirm-scruple-cashout/);
-  assert.match(html, /Withdrawals are temporarily unavailable/);
+  assert.doesNotMatch(html, /confirm-ecash-cashout/);
+  assert.match(html, /Ecash withdrawals are paused right now/);
+  // A site whose ecash is not switched on at all has no way in or out, and says so.
+  const none = cashoutHTML({...ready, ecash:undefined});
+  assert.match(none, /data-action="account-deposit" disabled/);
+  assert.doesNotMatch(none, /confirm-/);
+  assert.match(none, /Withdrawals are temporarily unavailable/);
 });
 
 test('a seated player is told to return the stack first', () => {
@@ -68,56 +74,30 @@ test('a seated player is told to return the stack first', () => {
   assert.doesNotMatch(html, /data-action="account-buyin"/);
 });
 
-test('withdrawals in progress show their amount, state and transaction id', () => {
+test('a payment sent on-chain before ecash became the only rail is still shown, as history', () => {
   const txid = 'c'.repeat(64);
   const html = cashoutHTML({...ready, availableSats:0, pendingWithdrawalSats:149000,
-    payments:[{amount_sats:149000, status:'in_flight', txid, address, netGrains:148000, feeGrains:1000}]});
-  assert.match(html, /149,000\sgr is on its way out/);
+    payments:[{amount_sats:149000, status:'in_flight', txid, netGrains:148000, feeGrains:1000}]});
+  assert.match(html, /149,000\sgr is on its way out in an earlier payment/);
+  assert.match(html, /Earlier on-chain withdrawals/);
   assert.match(html, new RegExp(`title="${txid}"`));
-  assert.doesNotMatch(html, /confirm-scruple-cashout/, 'nothing left to withdraw');
+  assert.doesNotMatch(html, /confirm-/, 'nothing left to withdraw');
 });
 
 test('server text is escaped in the Scruple views', () => {
   const evil = '<img src=x onerror=alert(1)>';
   assert.doesNotMatch(cashoutHTML({...ready, error:evil}), /<img/);
-  assert.doesNotMatch(depositHTML({...scruple, depositAddress:evil, network:evil}), /<img/);
+  assert.doesNotMatch(ecashDepositHTML({...ready, scruple:{...scruple, network:evil}}, 0), /<img/);
   assert.doesNotMatch(cashoutHTML({...ready, payments:[{amount_sats:1, status:evil, txid:evil}]}), /<img/);
 });
 
-test('the deposit screen shows the personal address, the wait and the network warning', () => {
-  const html = depositHTML(scruple, 20000);
-  assert.ok(html.includes(address));
-  assert.match(html, /You need 20,000\sgr more for that buy-in/);
-  assert.match(html, /credited after 2 confirmations, about 10 minutes/);
-  assert.match(html, /Smallest deposit: 5,000\sgr/);
-  assert.match(html, /Send only Scruple on the mainnet network/);
-  assert.match(html, /data-action="copy-scruple-address"/);
-  assert.doesNotMatch(words(html), /₿|bitcoin|Lightning|invoice/i);
-});
-
-test('deposits still confirming are listed with their progress', () => {
-  const html = incomingHTML({...scruple, incoming:[{amountGrains:250000, confirmations:1, required:2}]});
-  assert.match(html, /Deposits on their way/);
-  assert.match(html, /250,000\sgr/);
-  assert.match(html, /1 of 2 confirmations/);
-  assert.equal(incomingHTML(scruple), '');
-});
-
-test('fast deposits are explained, and a payment about to be credited says so', () => {
-  const html = depositHTML({...scruple, instantDepositMaxGrains: 200000}, 0);
-  assert.match(html, /Deposits up to 200,000\sgr are credited within seconds/);
-  assert.match(html, /Larger ones are credited after 2 confirmations/);
-  assert.doesNotMatch(depositHTML(scruple, 0), /within seconds/);
-  const waiting = incomingHTML({...scruple, incoming:[{amountGrains:50000, confirmations:0, required:2, instant:true}, {amountGrains:900000, confirmations:0, required:2, instant:false}]});
-  assert.match(waiting, /arriving, a few seconds/);
-  assert.match(waiting, /0 of 2 confirmations/);
-});
-
-test('when every deposit is instant the screen says so, and when it can be withdrawn', () => {
-  const html = depositHTML({...scruple, instantDepositMaxGrains: 10000000, instantDepositsAll: true}, 0);
-  assert.match(html, /credited within seconds of being sent, and you can play right away/);
-  assert.match(html, /Withdrawing it becomes possible once it has 2 confirmations, about 10 minutes/);
-  assert.doesNotMatch(html, /Larger ones/);
+test('there is no on-chain deposit address, withdrawal form or tab anywhere in the Scruple screens', () => {
+  assert.deepEqual(Object.keys(walletUI).sort(), ['cashoutHTML', 'ecashDepositHTML', 'ecashNoteHTML', 'ecashNotesHTML', 'ecashQueueText', 'identityHTML']);
+  for (const html of [cashoutHTML(ready), cashoutHTML({...ready, scruple:{...scruple, onchain:true, depositAddress:'xsl1p' + 'q'.repeat(58)}}), ecashDepositHTML(ready, 0)]) {
+    assert.doesNotMatch(html, /wallet-tabs|scrupleAddress|confirm-scruple-cashout|copy-scruple-address|Deposit Scruple|xsl1p|network fee|confirmations/);
+  }
+  const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
+  assert.doesNotMatch(app, /confirmScrupleCashout|showScrupleDeposit|deposit-address|deposit-tab-|withdraw-tab-|depositTab|withdrawTab/);
 });
 
 test('the Scruple account view crosses out the old name', () => {
@@ -155,21 +135,20 @@ test('the browser tab keeps the original name and icon: no crossing out there', 
 
 test('the account and deposit screens say plainly which account is signed in', () => {
   const account = { npub: 'npub1' + 'q'.repeat(20) + 'abcdefgh' + 'z'.repeat(22) + 'wxyz2345', name: 'Allen', nip05: 'allen@satoshistacks.com' };
-  for (const html of [cashoutHTML({ ...ready, account }), depositHTML({ ...scruple, account }, 0)]) {
+  for (const html of [cashoutHTML({ ...ready, account }), ecashDepositHTML({ ...ready, account }, 0)]) {
     assert.match(html, /Signed in as/);
     assert.match(html, /wallet-identity-name">Allen</);
     assert.match(html, /allen@satoshistacks\.com/);
     assert.match(html, /npub1qqqqqqqq…wxyz2345/, 'the start and end of the npub, the way people recognise theirs');
     assert.ok(html.includes(`title="${account.npub}"`), 'the whole npub is there to check');
   }
-  // On the deposit screen it comes before the address, and the text ties the two together.
-  const deposit = depositHTML({ ...scruple, account }, 0);
-  assert.ok(deposit.indexOf('Signed in as') < deposit.indexOf('scrupleDepositAddress'));
-  assert.match(deposit, /credited to the account shown above/);
+  // On the deposit screen it comes before the box the note is pasted into.
+  const deposit = ecashDepositHTML({ ...ready, account }, 0);
+  assert.ok(deposit.indexOf('Signed in as') < deposit.indexOf('id="ecashNote"'));
   // An account with no name still shows its npub; a hostile name cannot inject markup.
-  assert.match(depositHTML({ ...scruple, account: { npub: account.npub, name: null, nip05: null } }, 0), /Signed in as[\s\S]*npub1qqqqqqqq…wxyz2345/);
-  assert.doesNotMatch(depositHTML({ ...scruple, account: { ...account, name: '<img src=x onerror=alert(1)>' } }, 0), /<img/);
-  assert.doesNotMatch(depositHTML({ ...scruple, account: { npub: '"><script>x</script>', name: 'A' } }, 0), /<script>/);
+  assert.match(ecashDepositHTML({ ...ready, account: { npub: account.npub, name: null, nip05: null } }, 0), /Signed in as[\s\S]*npub1qqqqqqqq…wxyz2345/);
+  assert.doesNotMatch(ecashDepositHTML({ ...ready, account: { ...account, name: '<img src=x onerror=alert(1)>' } }, 0), /<img/);
+  assert.doesNotMatch(ecashDepositHTML({ ...ready, account: { npub: '"><script>x</script>', name: 'A' } }, 0), /<script>/);
 });
 
 test('the signed-in box carries the player\'s picture, and only a safe one', () => {
@@ -246,41 +225,39 @@ test('a money button never blames sign-in for a lost connection, and never does 
   assert.match(lost, /^You are signed in, but the connection to the table was lost/);
   assert.equal(retried, 1, 'a lost connection is retried on the spot');
   assert.match(run('t', null), /connection to the table was lost/);
-  // Opening the account and both withdrawal buttons say why they cannot go ahead.
-  for (const name of ['async function startCashout()', 'async function confirmCashout(usePastedInvoice=false)', 'async function confirmScrupleCashout()']) {
+  // Opening the account and the withdrawal buttons say why they cannot go ahead.
+  for (const name of ['async function startCashout()', 'async function confirmCashout(usePastedInvoice=false)', 'async function confirmEcashCashout()']) {
     const body = app.slice(app.indexOf(name), app.indexOf(name) + 260);
     assert.match(body, /const blocked = walletBlockedReason\(\);\s+if \(blocked\) \{ showToast\(blocked\); return; \}/, name);
   }
 });
 
-test('the account is one short column with Withdraw and History folded away; the deposit screen is in columns, and a dialog is centred on the table without leaving the window', () => {
-  const { cashoutHTML, depositHTML } = require('./wallet-ui');
+test('the account is one short column with Withdraw and History folded away, and a dialog is centred on the table without leaving the window', () => {
   const state = { rail: 'scruple', lightningStatus: 'ready', availableSats: 311112, tableStackSats: 100000, seated: true, canReturnStack: true,
     depositsEnabled: true, withdrawalsEnabled: true, userId: 'ab'.repeat(32), account: { npub: 'npub1' + 'q'.repeat(58), name: 'Allen', pubkey: 'ab'.repeat(32) },
-    payments: [], transfers: [{ kind: 'deposit', amount_sats: 500000 }], scruple: { network: 'mainnet', withdrawalFeeGrains: 1000, minWithdrawalGrains: 10000 } };
+    payments: [], transfers: [{ kind: 'deposit', amount_sats: 500000 }], scruple: { network: 'mainnet', onchain: false }, ecash: { ...ecash } };
   const html = cashoutHTML(state);
   assert.match(html, /^<div class="wallet-account"><p class="wallet-amount wallet-balance-card">Available account balance/);
   assert.doesNotMatch(html, /class="wallet-wide/, 'the account is a compact dialog, not a wide one');
-  const [top, rest] = html.split('<details class="wallet-fold" id="walletWithdraw">');
-  assert.match(top, /Available account balance[\s\S]*Signed in as[\s\S]*Deposit Scruple[\s\S]*Return table stack to account/);
-  assert.doesNotMatch(top, /Account activity|scrupleAddress|Scruple payments are connected/, 'history and the withdrawal form are not on show');
+  const [top, rest] = html.split('<details class="wallet-fold wallet-fold-form" id="walletWithdraw">');
+  assert.match(top, /Available account balance[\s\S]*Signed in as[\s\S]*Deposit ecash[\s\S]*data-action="toggle-withdraw"[\s\S]*Return table stack to account/);
+  assert.doesNotMatch(top, /Account activity|ecashWithdrawalAmount|payments are connected/, 'history and the withdrawal form are not on show');
   const [withdraw, after] = rest.split('<details class="wallet-fold" id="walletHistory">');
-  assert.match(withdraw, /^<summary>Withdraw<\/summary>[\s\S]*id="scrupleAddress"[\s\S]*id="withdrawalAmount"[\s\S]*data-action="confirm-scruple-cashout"[\s\S]*<\/details>$/);
+  assert.match(withdraw, /^<summary>Withdraw<\/summary>[\s\S]*id="ecashWithdrawalAmount"[\s\S]*data-action="confirm-ecash-cashout"[\s\S]*<\/details>$/);
   const [history, foot] = after.split('</details>');
   assert.match(history, /^<summary>History<\/summary>[\s\S]*Account activity[\s\S]*Deposit/);
   // The disclaimer closes the account page, word for word.
   assert.match(foot, /Satoshi Stacks is completely vibe coded\. There are likely bugs\. Do not deposit Scruple that you can't afford to lose\. Do not buy Scruple\. Mine it\.<\/p><button class="login-back-btn" data-action="refresh-cashout">Refresh balance<\/button><\/div><\/div>$/);
   // With nothing at a table and nothing pending, the funds summary is left out.
   assert.doesNotMatch(cashoutHTML({ ...state, seated: false, tableStackSats: 0 }), /Funds summary|Pending withdrawals/);
-  assert.equal((html.match(/id="withdrawalAmount"/g) || []).length, 1);
-  const deposit = depositHTML({ depositAddress: 'xsl1' + 'q'.repeat(58), network: 'mainnet', instantDepositsAll: true, account: state.account }, 0);
-  assert.match(deposit, /^<div class="wallet-wide wallet-wide-deposit"><section class="wallet-col">[\s\S]*Signed in as[\s\S]*<\/section><section class="wallet-col wallet-col-qr"><div class="wallet-qr" id="scrupleDepositQR"><\/div>[\s\S]*Copy address<\/button><\/section><section class="wallet-col wallet-col-notes">[\s\S]*Back to account<\/button><\/section><\/div>$/);
+  assert.equal((html.match(/id="ecashWithdrawalAmount"/g) || []).length, 1);
 
   const app = fs.readFileSync(require.resolve('./app.js'), 'utf8');
   assert.match(app, /classList\.toggle\('wide', bodyHtml\.includes\('class="wallet-wide'\)\)/);
   // A background refresh keeps an opened fold open, and a click on the dimmed
   // area outside the account or profile dialog closes it.
   assert.match(app, /querySelectorAll\('details\[id\]\[open\]'\)/);
+  assert.match(app, /case 'toggle-withdraw': \{\s+const form = \$\('walletWithdraw'\);\s+if \(!form\) break;\s+form\.open = !form\.open;\s+syncWithdrawButton\(\);/);
   assert.match(app, /if \(e\.target !== pressed\) return;\s+if \(e\.target\.id === 'walletModal'\) closeWalletModal\(\);\s+else if \(e\.target\.id === 'profileOverlay'\) profileEditor\.close\(\);/);
   const code = app.slice(app.indexOf('function walletModalOffset('), app.indexOf('function centerWalletModalOverTable('));
   const context = vm.createContext({});

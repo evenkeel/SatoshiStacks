@@ -179,7 +179,7 @@ function createEcashSchema() {
   // The cancelled note's key (as deposits know notes), so it can never be deposited afterwards.
   try { db.exec('ALTER TABLE xsl_ecash_withdrawals ADD COLUMN cancel_note_key TEXT'); } catch (_) { /* already there */ }
   // What a player paid to cancel a note: the mint's fees for making it and for
-  // taking it back. Kept from the refund, so it is the site's revenue in the books.
+  // taking it back. Those grains went to the mint: no longer owed, and not the site's income.
   try { db.exec('ALTER TABLE xsl_ecash_withdrawals ADD COLUMN cancel_fee_charged INTEGER'); } catch (_) { /* already there */ }
   // What the house adds to the note so the player's wallet, which pays the mint's
   // fee when it imports the note, ends up with the full amount. Written down
@@ -191,6 +191,9 @@ function createEcashSchema() {
   // On a deposit of one of this site's own withdrawal notes: the collecting fee
   // the house put inside it. It returns to the house and is not credited.
   try { db.exec('ALTER TABLE xsl_ecash_deposits ADD COLUMN own_fee INTEGER'); } catch (_) { /* already there */ }
+  // What a deposit put in the account: what the mint passed on, after its fee.
+  // (Deposits made before players paid that fee were credited the note's full amount.)
+  try { db.exec('ALTER TABLE xsl_ecash_deposits ADD COLUMN credited INTEGER'); } catch (_) { /* already there */ }
 }
 
 // Scruple-only records beside the grains ledger.
@@ -1324,7 +1327,8 @@ function clearTableDeparture(userId, tableId) {
 function getTableDeparture(userId, tableId) {
   return db.prepare('SELECT stack,left_at FROM table_departures WHERE user_id=? AND table_id=?').get(userId, tableId) || null;
 }
-// Mint fees players paid for cancelling ecash withdrawals: no longer owed to anyone.
+// Mint fees players paid for cancelling ecash withdrawals. Paid to the mint, not
+// to the site: no longer owed to anyone, and never counted as income.
 function sumEcashCancelFees() {
   if (!MONEY_PREFIX) return 0;
   try { return db.prepare('SELECT COALESCE(SUM(cancel_fee_charged),0) AS t FROM xsl_ecash_withdrawals').get().t; }

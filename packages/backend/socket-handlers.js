@@ -861,13 +861,8 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
         db.logAction(userId, clientAddress(socket), 'account-deposit-request');
         const payments = getPayments();
         if (!payments) throw new Error('Account wallet is temporarily unavailable');
-        if (payments.rail === 'scruple') {
-          if (config.SCRUPLE_ONCHAIN_ENABLED === false) throw new Error('On-chain deposits are switched off on this site. Deposit with ecash instead.');
-          // Scruple deposits need no invoice: each player has one permanent address.
-          const details = await payments.getDepositAddress({ userId });
-          socket.emit('deposit-address', { ...details, userId, tableId });
-          return;
-        }
+        // Scruple comes in as ecash only (the ecash-deposit-request event).
+        if (payments.rail === 'scruple') throw new Error('Deposit with ecash: paste a note in your account.');
         const invoice = await payments.createDepositInvoice({ userId, tableId: db.ACCOUNT, amountSats });
         socket.emit('buyin-invoice', { ...invoice, userId, tableId });
       } catch (error) { socket.emit('error', { message: error.message }); }
@@ -907,11 +902,9 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
         db.logAction(userId, clientAddress(socket), 'cashout-request');
         const payments = getPayments();
         if (!payments) throw new Error('Account wallet is temporarily unavailable');
-        if (payments.rail === 'scruple' && config.SCRUPLE_ONCHAIN_ENABLED === false) throw new Error('On-chain withdrawals are switched off on this site. Withdraw as ecash instead.');
-        const result = payments.rail === 'scruple'
-          ? await payments.requestWithdrawal({ userId, address, amount, requestId,
-            onReserved: summary => socket.emit('cashout-pending', summary) })
-          : await payments.requestWithdrawal({ userId: player.pubkey_hex, tableId: db.ACCOUNT, bolt11,
+        // Scruple goes out as ecash only (the ecash-cashout-request event).
+        if (payments.rail === 'scruple') throw new Error('Withdraw as ecash from your account.');
+        const result = await payments.requestWithdrawal({ userId: player.pubkey_hex, tableId: db.ACCOUNT, bolt11,
             onReserved: summary => socket.emit('cashout-pending', summary) });
         socket.emit('cashout-result', result);
       } catch (error) { socket.emit('error', { message: error.message }); }

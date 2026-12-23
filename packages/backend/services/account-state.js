@@ -62,29 +62,14 @@ function accountState({ db, config, games, payments, accountPayments = payments,
     state.deposits = [];
     state.scruple = {
       network: S.network,
-      // The deposit screen is drawn from this block alone, so it carries the identity too.
       account: state.account,
-      // The player's permanent address, once one has been created for them.
-      depositAddress: accountPayments?.depositAddressFor(userId) || null,
-      depositConfirmations: S.depositConfirmations,
-      // Deposits up to this size are credited within seconds of being sent (0 = never).
-      // With no limit of its own, that is every deposit the site accepts.
-      instantDepositMaxGrains: S.instantDeposits ? (S.instantDepositMaxGrains || S.instantExposureCapGrains || S.hotWalletCapGrains) : 0,
-      instantDepositsAll: !!S.instantDeposits && !S.instantDepositMaxGrains,
-      minDepositGrains: config.SCRUPLE_DUST_GRAINS,
-      // Coins seen on chain that are not credited yet.
-      incoming: accountPayments?.playerActivity(userId).incoming || [],
-      withdrawalFeeGrains: S.withdrawalFeeGrains,
-      minWithdrawalGrains: S.minWithdrawalGrains,
-      maxWithdrawalGrains: S.maxWithdrawalGrains,
-      withdrawalConfirmations: S.withdrawalConfirmations,
+      // Ecash is the only way in and out: there is no deposit address and no on-chain form.
+      onchain: false,
     };
-    // Only with SCRUPLE_ECASH_ENABLED: the ecash limits and this player's own
-    // withdrawal notes. An uncollected note is listed with the note itself, so
-    // a closed tab or a lost clipboard never loses it. `onchain` tells the page
-    // whether the on-chain deposit address and withdrawal form exist at all.
+    // The ecash limits and this player's own withdrawal notes. An uncollected
+    // note is listed with the note itself, so a closed tab or a lost clipboard
+    // never loses it.
     if (ecashPayments) {
-      state.scruple.onchain = config.SCRUPLE_ONCHAIN_ENABLED !== false;
       const live = realMoney && !!payments;
       const limits = ecashPayments.limits();
       state.ecash = { ...limits, depositsEnabled: live && limits.depositsEnabled, withdrawalsEnabled: live && limits.withdrawalsEnabled,

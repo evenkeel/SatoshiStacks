@@ -1,49 +1,29 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { cashoutHTML, depositHTML, ecashDepositHTML, ecashNoteHTML, ecashNotesHTML } = require('./wallet-ui');
+const { cashoutHTML, ecashDepositHTML, ecashNoteHTML, ecashNotesHTML } = require('./wallet-ui');
 
 const NOTE = 'scashAexampleNoteThatIsWorthMoney0123456789';
-const scruple = { network: 'testnet', withdrawalFeeGrains: 1000, minWithdrawalGrains: 10000, withdrawalConfirmations: 2,
-  depositAddress: 'txsl1pexampleaddress', depositConfirmations: 2, minDepositGrains: 5000 };
+const scruple = { network: 'testnet', onchain: false };
 const ecash = { depositsEnabled: true, withdrawalsEnabled: true, minDepositGrains: 1000, minWithdrawalGrains: 1000, maxWithdrawalGrains: 0, notes: [] };
 const base = { rail: 'scruple', currency: 'grains', lightningStatus: 'ready', depositsEnabled: true, withdrawalsEnabled: true,
   availableSats: 500000, pendingWithdrawalSats: 0, payments: [], transfers: [], userId: 'ab'.repeat(32) };
-// The site with both rails, and the testnet copy where ecash is the only one.
-const both = (extra = {}) => ({ ...base, scruple: { ...scruple, onchain: true }, ecash: { ...ecash }, ...extra });
-const ecashOnly = (extra = {}) => ({ ...base, scruple: { ...scruple, onchain: false, depositAddress: null }, ecash: { ...ecash }, ...extra });
+// Ecash is the only way in and out of a Scruple account.
+const ecashOnly = (extra = {}) => ({ ...base, scruple: { ...scruple }, ecash: { ...ecash }, ...extra });
+const both = ecashOnly; // (older tests were written when there was a second rail)
 
-test('without ecash the account and deposit screens are exactly as before', () => {
-  const plain = { ...base, scruple };
-  assert.doesNotMatch(cashoutHTML(plain), /ecash|wallet-tabs/i);
-  assert.equal(cashoutHTML(plain), cashoutHTML(plain, { withdrawTab: 'ecash' }), 'the tab choice means nothing without ecash');
-  assert.doesNotMatch(depositHTML(scruple, 0), /wallet-tabs|ecash/i);
-  assert.equal(depositHTML(scruple, 0), depositHTML(scruple, 0, undefined));
-});
-
-test('with both rails, Deposit and Withdraw each get an On-chain and an Ecash tab', () => {
-  const html = cashoutHTML(both());
-  assert.match(html, /data-action="withdraw-tab-onchain"[^>]*>On-chain/);
-  assert.match(html, /data-action="withdraw-tab-ecash"[^>]*>Ecash/);
-  assert.match(html, /class="wallet-tab is-active" role="tab" aria-selected="true" data-action="withdraw-tab-onchain"/);
-  assert.match(html, /data-action="confirm-scruple-cashout"/);
-  assert.doesNotMatch(html, /confirm-ecash-cashout/);
-  const deposit = depositHTML(scruple, 0, ecash);
-  assert.match(deposit, /data-action="deposit-tab-ecash"/);
-  assert.match(deposit, /aria-selected="true" data-action="deposit-tab-onchain"/);
-});
-
-test('the Ecash withdrawal tab asks only for an amount and says how a note works, its fee and how long it takes', () => {
-  const html = cashoutHTML(both(), { withdrawTab: 'ecash' });
-  assert.match(html, /aria-selected="true" data-action="withdraw-tab-ecash"/);
+test('the withdrawal form asks only for an amount and says how a note works, its fee and how long it takes', () => {
+  const html = cashoutHTML(ecashOnly({ ecash: { ...ecash, swapFeeGrains: 1 } }));
   assert.match(html, /id="ecashWithdrawalAmount"[^>]*min="1000" max="500000"[^>]*value="500000"/);
-  assert.match(html, /Copy\+paste or scan the &quot;note&quot; \(long string of text\) and paste it in the account\/wallet you want to deposit it\. 1\sgr processing fee - takes 2-3 seconds\.</);
-  assert.match(html, /Until a wallet collects a note, you can cancel it: the note stops working for anyone who has it, and the amount returns to your balance less the mint's fees\./);
+  assert.match(html, /You get a note: a long string of text, also shown as a QR code\. Copy or scan it into the wallet or account you want to pay\. Mint fee: 1\sgr, taken when the note is imported\. Takes 2-3 seconds\.</);
+  assert.match(html, /Until a wallet collects a note, you can cancel it: the note stops working for anyone who has it, and the amount returns to your balance less 2\sgr in mint fees\./);
   assert.match(html, /data-action="confirm-ecash-cashout"/);
   assert.doesNotMatch(html, /scrupleAddress|confirm-scruple-cashout/);
+  // A choice of rail from an older page means nothing now.
+  assert.equal(cashoutHTML(ecashOnly(), { withdrawTab: 'onchain' }), cashoutHTML(ecashOnly()));
 });
 
-test('where ecash is the only rail there are no tabs and no on-chain forms', () => {
+test('there are no tabs and no on-chain forms', () => {
   const html = cashoutHTML(ecashOnly());
   assert.doesNotMatch(html, /wallet-tabs|scrupleAddress|confirm-scruple-cashout|Deposit Scruple/);
   assert.match(html, /data-action="account-deposit">Deposit ecash</);
@@ -55,7 +35,7 @@ test('where ecash is the only rail there are no tabs and no on-chain forms', () 
 
 test('the ecash deposit screen: paste or scan, the amount, then Deposit (locked until a note reads)', () => {
   const html = ecashDepositHTML(both(), 30000);
-  assert.match(html, /aria-selected="true" data-action="deposit-tab-ecash"/);
+  assert.doesNotMatch(html, /wallet-tab|deposit-tab-/);
   assert.match(html, /You need 30,000\sgr more for that buy-in/);
   assert.match(html, /<textarea id="ecashNote"/);
   assert.match(html, /data-action="paste-ecash-note"/);
@@ -63,14 +43,16 @@ test('the ecash deposit screen: paste or scan, the amount, then Deposit (locked 
   assert.match(html, /id="ecashNoteStatus" role="status" aria-live="polite"/);
   assert.match(html, /id="ecashDepositBtn" data-action="confirm-ecash-deposit" disabled/);
   assert.match(html, /Smallest deposit: 1,000\sgr/);
-  assert.match(html, /There is no fee/);
+  assert.match(html, /less the mint's processing fee\./);
+  assert.match(ecashDepositHTML(both({ ecash: { ...ecash, swapFeeGrains: 1 } }), 0), /added to your account in a few seconds, less the mint's 1\sgr processing fee\./);
+  assert.doesNotMatch(html, /no fee|whole amount/i);
 });
 
 test('paused ecash offers no deposit form and no withdrawal button', () => {
   const paused = both({ ecash: { ...ecash, depositsEnabled: false, withdrawalsEnabled: false } });
   assert.doesNotMatch(ecashDepositHTML(paused, 0), /ecashNote"|confirm-ecash-deposit/);
   assert.match(ecashDepositHTML(paused, 0), /paused right now/);
-  assert.doesNotMatch(cashoutHTML(paused, { withdrawTab: 'ecash' }), /confirm-ecash-cashout/);
+  assert.doesNotMatch(cashoutHTML(paused), /confirm-ecash-cashout/);
   const off = ecashOnly({ ecash: { ...ecash, depositsEnabled: false } });
   assert.match(cashoutHTML(off), /data-action="account-deposit" disabled>Deposit ecash/);
 });
@@ -106,11 +88,11 @@ test('uncollected notes are listed in the account with a way to open them; the n
   assert.equal(ecashNotesHTML({ notes: [] }), '');
 });
 
-test('an on-chain payment and uncollected notes are told apart', () => {
+test('an earlier on-chain payment and uncollected notes are told apart', () => {
   const html = cashoutHTML(both({ pendingWithdrawalSats: 50000, payments: [{ amount_sats: 20000, status: 'in_flight' }],
     ecash: { ...ecash, notes: [{ requestId: 'r1', status: 'ready', amountGrains: 30000, note: NOTE }] } }));
   assert.match(html, /Notes not collected yet[\s\S]*30,000\sgr<br><small>Ready to collect/);
-  assert.match(html, /20,000\sgr is on its way out/);
+  assert.match(html, /20,000\sgr is on its way out in an earlier payment/);
 });
 
 test('the note screen shows the note with Copy and a QR code, and warns that it is money', () => {
@@ -121,7 +103,7 @@ test('the note screen shows the note with Copy and a QR code, and warns that it 
   assert.match(html, /data-action="copy-ecash-note"/);
   assert.match(html, /This note is money/);
   assert.match(html, /Until a wallet collects a note, you can cancel it/);
-  assert.match(html, /Copy\+paste or scan the &quot;note&quot; \(long string of text\) and paste it in the account\/wallet you want to deposit it\. /);
+  assert.match(html, /Copy this note, or scan the QR code, into the wallet or account you want to pay\./);
   assert.match(html, /data-action="refresh-cashout">Back to account/);
 });
 
@@ -144,18 +126,23 @@ test('a ready note can be cancelled from the list and from the note screen, whic
   const screen = ecashNoteHTML({ requestId: 'req-ready', amountGrains: 30000, note: NOTE }, 'testnet', { swapFeeGrains: 1 });
   assert.match(screen, /data-action="cancel-ecash-note" data-request="req-ready">Cancel withdrawal</);
   assert.match(screen, /the note stops working for anyone who has it, and the amount returns to your balance less 2\sgr in mint fees\./);
-  assert.match(screen, /1\sgr processing fee - takes 2-3 seconds\./);
+  assert.match(screen, /Copy this note, or scan the QR code, into the wallet or account you want to pay\. Importing it costs 1\sgr at the mint\. Takes 2-3 seconds\./);
+  // A note made under the rule that the player pays for making it: the screen shows what the note is worth and what is still to pay.
+  const made = ecashNoteHTML({ requestId: 'req-ready', amountGrains: 30000, noteGrains: 29999, makeFeeGrains: 1, note: NOTE }, 'mainnet', { swapFeeGrains: 1 });
+  assert.match(made, /Your ecash note<br><b class="wallet-balance">29,999\sgr<\/b>/);
+  assert.match(made, /30,000\sgr left your balance; the mint kept 1\sgr for making the note\./);
+  assert.match(made, /want to pay\. Importing it costs 1\sgr at the mint\. Takes 2-3 seconds\./);
   const withFee = cashoutHTML(ecashOnly({ ecash: { ...ecash, swapFeeGrains: 1 } }));
-  assert.match(withFee, /deposit it\. 1\sgr processing fee - takes 2-3 seconds\./);
+  assert.match(withFee, /want to pay\. Mint fee: 1\sgr, taken when the note is imported\. Takes 2-3 seconds\./);
   assert.doesNotMatch(withFee, /No fee/);
-  assert.match(cashoutHTML(ecashOnly({ ecash: { ...ecash, swapFeeGrains: 3 } })), /deposit it\. 3\sgr processing fee - takes/, 'the fee is the mint\'s own, whatever it is');
+  assert.match(cashoutHTML(ecashOnly({ ecash: { ...ecash, swapFeeGrains: 3 } })), /want to pay\. Mint fee: 3\sgr, taken when the note is imported\. Takes/, 'the fee is the mint\'s own, whatever it is');
   // Where the house puts the mint's fee inside the note, the player is told they get the full amount.
   const covered = cashoutHTML(ecashOnly({ ecash: { ...ecash, swapFeeGrains: 1, coversCollectFee: true } }));
-  assert.match(covered, /deposit it\. No fee - takes 2-3 seconds\./);
-  assert.doesNotMatch(covered, /processing fee/);
+  assert.match(covered, /want to pay\. No fee\. Takes 2-3 seconds\./);
+  assert.doesNotMatch(covered, /Mint fee/);
   const coveredNote = ecashNoteHTML({ requestId: 'req-ready', amountGrains: 30000, collectFeeGrains: 1, note: NOTE }, 'mainnet', { swapFeeGrains: 1 });
   assert.match(coveredNote, /The note holds 1\sgr extra to pay the mint's import fee, so your wallet receives the full 30,000\sgr/);
-  assert.doesNotMatch(coveredNote, /processing fee/);
+  assert.doesNotMatch(coveredNote, /Importing it costs/);
 });
 
 test('the waiting screen says how many payments are in front, then goes back to the working line', () => {

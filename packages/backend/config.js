@@ -113,9 +113,15 @@ const SCRUPLE_DUST_GRAINS = 5000;
 // off nothing below is read. The mint must be on this instance's own network
 // (SCRUPLE_NETWORK): the server asks it at start-up and refuses to run otherwise.
 const SCRUPLE_ECASH_ENABLED = process.env.SCRUPLE_ECASH_ENABLED === 'true';
-// A site may run with ecash as its only rail (the local try-out copy does): no node,
-// no hot wallet, no on-chain addresses. Default on, so nothing changes unless set.
-const SCRUPLE_ONCHAIN_ENABLED = process.env.SCRUPLE_ONCHAIN_ENABLED !== 'false';
+// Ecash is the only way in and out. On-chain deposits and withdrawals were
+// removed (owner's decision, 2026-12-23): there is no node, no hot wallet and
+// no deposit address. The setting is kept only so an old .env that still asks
+// for the chain is refused out loud instead of being silently ignored.
+if (process.env.SCRUPLE_ONCHAIN_ENABLED === 'true') {
+  console.error('FATAL: SCRUPLE_ONCHAIN_ENABLED=true, but on-chain deposits and withdrawals have been removed. Ecash is the only rail: remove the setting (or set it to false).');
+  process.exit(1);
+}
+const SCRUPLE_ONCHAIN_ENABLED = false;
 const SCRUPLE_ECASH = {
   mintUrl: process.env.SCRUPLE_ECASH_MINT_URL || null,
   federationId: (process.env.SCRUPLE_ECASH_FEDERATION_ID || '').toLowerCase() || null,
@@ -151,25 +157,13 @@ if (SCRUPLE_ECASH_ENABLED) {
   if (!/^[0-9a-f]{64}$/.test(SCRUPLE_ECASH.federationId)) stop('SCRUPLE_ECASH_FEDERATION_ID must be 64 hex characters.');
   if (!/^[0-9a-fA-F]{64}$/.test(SCRUPLE_ECASH.noteKey)) stop('SCRUPLE_ECASH_NOTE_KEY must be 64 hex characters (32 random bytes).');
 }
-if (SCRUPLE_ENABLED && !SCRUPLE_ONCHAIN_ENABLED && !SCRUPLE_ECASH_ENABLED) {
-  console.error('FATAL: SCRUPLE_ONCHAIN_ENABLED=false leaves no way to deposit unless SCRUPLE_ECASH_ENABLED=true.');
-  process.exit(1);
+if (SCRUPLE_ENABLED && !SCRUPLE_ECASH_ENABLED) {
+  console.error('WARNING: SCRUPLE_ENABLED=true without SCRUPLE_ECASH_ENABLED=true. Ecash is the only way to deposit or withdraw, so the cashier has no way in or out until it is switched on.');
 }
 
 if (SCRUPLE_ENABLED) {
   if (REALMONEY_ENABLED) {
     console.error('FATAL: SCRUPLE_ENABLED and REALMONEY_ENABLED cannot both be true. The site keeps one real-money ledger at a time.');
-    process.exit(1);
-  }
-  // The node and hot wallet are only needed while the on-chain rail is on.
-  const required = !SCRUPLE_ONCHAIN_ENABLED ? {} : {
-    SCRUPLE_COOKIE_FILE: SCRUPLE.cookieFile,
-    SCRUPLE_WALLET_PATH: SCRUPLE.walletPath,
-    SCRUPLE_TELLER_PATH: SCRUPLE.tellerPath,
-  };
-  const missing = Object.entries(required).filter(([, v]) => !v).map(([k]) => k);
-  if (missing.length) {
-    console.error(`FATAL: SCRUPLE_ENABLED=true but missing Scruple config: ${missing.join(', ')}.`);
     process.exit(1);
   }
   if (!['mainnet', 'testnet', 'devnet'].includes(SCRUPLE.network)) {

@@ -75,8 +75,8 @@ test('a player deposits a note, sees the balance, withdraws a note and sees it c
     // The wallet view says this site is ecash only, and on-chain requests are refused.
     let state = await request(a, 'wallet-state-request', mine, 'wallet-state');
     assert.deepEqual([state.scruple.onchain, state.ecash.depositsEnabled, state.ecash.withdrawalsEnabled, state.ecash.notes.length], [false, true, true, 0]);
-    assert.match((await request(a, 'account-deposit-request', mine, 'error')).message, /On-chain deposits are switched off/);
-    assert.match((await request(a, 'cashout-request', { ...mine, address: 'txsl1pwhatever', amount: 20000, requestId: 'onchain-request-1' }, 'error')).message, /On-chain withdrawals are switched off/);
+    assert.match((await request(a, 'account-deposit-request', mine, 'error')).message, /Deposit with ecash/);
+    assert.match((await request(a, 'cashout-request', { ...mine, address: 'txsl1pwhatever', amount: 20000, requestId: 'onchain-request-1' }, 'error')).message, /Withdraw as ecash/);
 
     // Nobody deposits without signing in, and a malformed packet is refused outright.
     assert.match((await request(b, 'ecash-deposit-request', { tableId: 'silo1m', token: mint.playerNote(5000), requestId: 'request-anon-1' }, 'auth-error')).message, /Sign in/);
@@ -84,19 +84,19 @@ test('a player deposits a note, sees the balance, withdraws a note and sees it c
 
     // Paste: the amount shows before anything is deposited.
     const note = mint.playerNote(60000);
-    assert.deepEqual(await request(a, 'ecash-note-check', { ...mine, token: note, checkId: 'check-1' }, 'ecash-note-checked'), { checkId: 'check-1', ok: true, amountGrains: 60000 });
+    assert.deepEqual(await request(a, 'ecash-note-check', { ...mine, token: note, checkId: 'check-1' }, 'ecash-note-checked'), { checkId: 'check-1', ok: true, amountGrains: 59999, noteGrains: 60000, feeGrains: 1 });
     const bad = await request(a, 'ecash-note-check', { ...mine, token: 'scashAnope', checkId: 'check-2' }, 'ecash-note-checked');
     assert.deepEqual([bad.checkId, bad.ok], ['check-2', false]);
     assert.match(bad.message, /not a valid ecash note/);
     assert.equal(db.getAccountBalance(alice), 0, 'checking a note deposits nothing');
 
-    // Deposit: credited in full, and the page is told.
+    // Deposit: credited less the mint's fee, and the page is told.
     const confirmed = next(a, 'account-deposit-confirmed');
     const deposited = await request(a, 'ecash-deposit-request', { ...mine, token: note, requestId: 'deposit-request-1' }, 'ecash-deposit-result');
-    assert.deepEqual(deposited, { status: 'credited', requestId: 'deposit-request-1', amountGrains: 60000, feeGrains: 0 });
-    assert.equal((await confirmed).amountSats, 60000);
+    assert.deepEqual(deposited, { status: 'credited', requestId: 'deposit-request-1', amountGrains: 59999, noteGrains: 60000, feeGrains: 1 });
+    assert.equal((await confirmed).amountSats, 59999);
     state = await request(a, 'wallet-state-request', mine, 'wallet-state');
-    assert.equal(state.availableSats, 60000);
+    assert.equal(state.availableSats, 59999);
 
     // The same note again, by anyone, is refused on the ecash error event with its request id.
     const again = await request(b, 'ecash-deposit-request', { tableId: 'silo1m', sessionToken: 'bob-session', token: note, requestId: 'deposit-request-2' }, 'ecash-deposit-error');
@@ -106,11 +106,12 @@ test('a player deposits a note, sees the balance, withdraws a note and sees it c
     // Withdraw: the note comes back to its owner only.
     const withdrawn = await request(a, 'ecash-cashout-request', { ...mine, amount: 25000, requestId: 'cashout-request-1' }, 'ecash-cashout-result');
     assert.deepEqual([withdrawn.kind, withdrawn.status, withdrawn.amountGrains, withdrawn.requestId], ['ecash', 'ready', 25000, 'cashout-request-1']);
-    assert.equal(mint.noteOf(withdrawn.note).amount, 25000, 'exactly the amount: the mint keeps its fee when the wallet imports it');
-    assert.equal(db.getAccountBalance(alice), 35000);
+    assert.deepEqual([withdrawn.noteGrains, withdrawn.makeFeeGrains], [25000, 0]);
+    assert.equal(mint.noteOf(withdrawn.note).amount, 25000, 'exactly the amount: the house pays for making it, and the mint keeps its fee when the wallet imports it');
+    assert.equal(db.getAccountBalance(alice), 34999);
     const repeat = await request(a, 'ecash-cashout-request', { ...mine, amount: 25000, requestId: 'cashout-request-1' }, 'ecash-cashout-result');
     assert.equal(repeat.note, withdrawn.note, 'a repeated request returns the same note');
-    assert.equal(db.getAccountBalance(alice), 35000);
+    assert.equal(db.getAccountBalance(alice), 34999);
     const tooMuch = await request(a, 'ecash-cashout-request', { ...mine, amount: 999999, requestId: 'cashout-request-2' }, 'ecash-cashout-error');
     assert.match(tooMuch.message, /exceeds available/);
 
@@ -128,7 +129,7 @@ test('a player deposits a note, sees the balance, withdraws a note and sees it c
     await ecash.maintain();
     assert.deepEqual([(await update).status, (await update).note], ['collected', null]);
     state = await request(a, 'wallet-state-request', mine, 'wallet-state');
-    assert.deepEqual([state.ecash.notes[0].status, state.ecash.notes[0].note, state.pendingWithdrawalSats, state.availableSats], ['collected', null, 0, 35000]);
+    assert.deepEqual([state.ecash.notes[0].status, state.ecash.notes[0].note, state.pendingWithdrawalSats, state.availableSats], ['collected', null, 0, 34999]);
     assert.equal((await base.maintain()).ok, true);
 
     // One payment at a time: a withdrawal asked for while the house wallet is busy
@@ -162,8 +163,8 @@ test('a player deposits a note, sees the balance, withdraws a note and sees it c
     assert.match((await request(a, 'ecash-deposit-request', { ...mine, token: mint.playerNote(5000), requestId: 'deposit-request-3' }, 'ecash-deposit-error')).message, /not available on this site/);
     state = await request(a, 'wallet-state-request', mine, 'wallet-state');
     assert.equal('ecash' in state, false);
-    assert.equal('onchain' in state.scruple, false);
-    assert.equal(db.getAccountBalance(alice), 34998);
+    assert.equal(state.scruple.onchain, false, 'there is no on-chain rail to fall back on');
+    assert.equal(db.getAccountBalance(alice), 34997);
   } finally {
     for (const s of clients) s.close();
     await new Promise(resolve => io.close(resolve));
