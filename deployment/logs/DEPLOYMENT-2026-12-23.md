@@ -56,7 +56,58 @@ after this release.
   played on it yet. The missed-blind, ratholing and buy-back rules were run
   against Silo 1M's settings on a development machine, not on the live table.
 
-## Rollback
+## Twenty-second release: `e558bcd` (ecash only; who pays the mint), 17:53 UTC
+
+| | |
+|---|---|
+| Deployed (UTC) | 17:53, 23 December |
+| Commit | `e558bcd496febb809f498a94fa085fdd353695fb` (`main`, pull request #17, check passed) |
+| Release folder | `/opt/satoshistacks-releases/e558bcd` |
+| Previous | `/opt/satoshistacks-releases/6bf47c9` |
+| Backup | `/var/backups/satoshistacks/release-20261223T175332Z` |
+
+- **Fees: the site takes nothing on payments** (owner's decisions).
+  - A deposit credits what the mint passed on for the note: the player pays
+    the mint's 1-grain swap fee.
+  - A withdrawal note is for exactly the amount. The house pays the mint for
+    making it (the one fee the house covers); the mint takes 1 grain when the
+    player's wallet imports it.
+  - A cancelled note returns the amount less the two fees it cost.
+  - Mint fees are never booked as house income. The books carry cancel fees
+    on their own line; the admin page shows what players paid the mint and
+    what the house paid, separately. An alert fires if making a note ever
+    takes more than one swap (the house absorbs that).
+- **On-chain deposits and withdrawals removed.** No deposit address, on-chain
+  form or tabs; the on-chain socket requests are refused; the node client,
+  the hot-wallet helper and its Rust source are deleted from the code.
+  `SCRUPLE_ONCHAIN_ENABLED=true` is refused at start-up (the server's settings
+  file has `false`). Past on-chain withdrawals still show under History.
+- **Account page.** A green Withdraw button beside Deposit opens the
+  withdrawal form; the buy-in button is gone (buying in is done at the table).
+- **Prepared and tested on the server:** 571 tests, 568 pass, 3 skipped, 0 fail.
+- **New in the database:** the column `xsl_ecash_deposits.credited`.
+- **Checked a minute later, on the server:** `/health` ok with `walletReady:
+  true`; PM2 online, 0 restarts; mint verified at start-up (mainnet, 4 of 5
+  guardians, swap fee 1 grain); wallet 12,474,983 (all ecash), owed
+  12,386,110, spare 88,873; books difference 0, house income 0, mint fees on
+  cancelled notes 2; breaker clear; alerts go to Nostr; site mode `friends`,
+  nobody seated. (Between the two releases today the owner withdrew and
+  cancelled once: the 2 grains are that cancel's mint fees, and the spare did
+  not move.)
+- **Checked from the public internet:** `/health` 200; `/silo1m` loads
+  `app.js?v=80` and `wallet-ui.js?v=27`, which carries the new withdrawal
+  wording and no on-chain form.
+- **Not checked:** no deposit or withdrawal has been made on this release, so
+  the new deposit credit (note less 1 grain) has not been seen with real grains.
+- **Left on the server, unused by the app:** the Scruple node service, the
+  hot wallet (911,772 grains, the owner's) and `/opt/scruple-teller`.
+  `scruple-go-live.sh` still checks that the node runs and the hot wallet
+  opens, so neither can be retired until that script is changed.
+- **Rollback:** `pm2 delete satoshistacks && pm2 start /var/backups/satoshistacks/release-20261223T175332Z/rollback.config.json && pm2 save`.
+  The previous release credits deposits in full again; deposits made on this
+  release keep the amount they were credited.
+
+## Rollback of the twenty-first release
 
 `pm2 delete satoshistacks && pm2 start /var/backups/satoshistacks/release-20261223T165515Z/rollback.config.json && pm2 save`
 
@@ -87,6 +138,7 @@ Three keys remain, all the owner's: `allens-macbook-air` (it had no label until
   home page block. Changing that block to `127.0.0.1` needs the script changed
   with it.
 - From the review, not done: a sign-in signature relayed from a phishing page,
-  raw error messages sent to clients, avatar pictures revealing tablemates'
-  addresses, and the house still paying the mint's fee on deposits and on
-  making a note.
+  raw error messages sent to clients, and avatar pictures revealing tablemates'
+  addresses.
+- The ledger module still contains its on-chain logic, shown an empty chain;
+  removing it is a separate change to money code.
