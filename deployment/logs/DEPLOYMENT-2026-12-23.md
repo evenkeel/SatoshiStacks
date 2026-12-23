@@ -73,7 +73,9 @@ made on this release keeps its smaller refund after a rollback.
 (ED25519, `SHA256:777dQ/zv9rS8uGAka4kDdIh0UihqC6Tgj7Gvs6eGA+o`). The owner did
 not recognise it and this project stands alone from Hashboards, so it was
 removed. In the last 30 days it had logged in as root six times, all on 13
-December between 15:16 and 15:23 UTC, from `68.106.84.93`. The file before
+December between 15:16 and 15:23 UTC, from `68.106.84.93`. Every other root login in
+those 30 days came from that same address, so it was used from the owner's own
+network, not from outside. The file before
 the change is kept at `/root/.ssh/authorized_keys.before-revoke-20261223T165823Z`.
 Three keys remain: one with no label, `allens-imac-satoshistacks` and
 `allen@hoss`.
