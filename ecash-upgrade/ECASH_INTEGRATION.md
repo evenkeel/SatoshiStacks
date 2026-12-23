@@ -25,7 +25,7 @@ A working subset of SIP-0002 v1.1, limited to the parts this site uses. The full
 1. Player pastes or scans a `scashA` note in the Deposit dialog. Decode and validate locally, and show amount and fee.
 2. In one DB transaction, insert an `xsl_ecash_deposits` row (`request_id`, note hash, amount, user, state = `PENDING`).
 3. `scruple-ecash-teller receive` swaps the note into **house-derived** notes (HD counter persisted and strictly increasing, §3.6).
-4. Success: in one transaction, mark the row `DONE` and `creditAccount(userId, null, 'ecash_deposit', amount)` (the house pays the 1-grain fee).
+4. Success: in one transaction, mark the row `DONE` and credit the account what the mint passed on for the note, `received` (the player pays the 1-grain fee; since 2026-12-23).
    Lost response: retry with the same `request_id`.
    Rejected as spent: mark `FAILED` and tell the player the note was already used.
 

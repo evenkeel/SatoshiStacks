@@ -168,14 +168,21 @@ function createScrupleEcashPayments(deps) {
   // it must never also be credited as a deposit.
   const cancelledNote = key => !!sql.prepare('SELECT 1 FROM xsl_ecash_withdrawals WHERE cancel_note_key=?').get(key);
   const CANCELLED_NOTE = 'This note was cancelled by the player who withdrew it. It is no longer valid.';
-  // A withdrawal note made here holds a little extra for the mint's fee when a
-  // wallet imports it. Deposited straight back instead, that extra returns to the
-  // house: the account is credited what the withdrawal took out, not a grain more.
-  const ownNoteFee = key => (sql.prepare('SELECT collect_fee FROM xsl_ecash_withdrawals WHERE note_key=?').get(key)
-    || sql.prepare('SELECT collect_fee FROM xsl_house_ecash_withdrawals WHERE note_key=?').get(key))?.collect_fee || 0;
-  const creditOf = row => row.amount - (row.own_fee || 0);
+  // The player pays the mint's fee: an account is credited what the mint passed
+  // on to the house for the note, never the note's face amount.
+  // (For a while withdrawal notes made here held a little extra for the fee a
+  // wallet pays to import them. `own_fee` records that extra for such a note
+  // deposited straight back; it only matters for the estimate shown beforehand.)
+  const ownNoteFee = key => Math.max(0, (sql.prepare('SELECT collect_fee FROM xsl_ecash_withdrawals WHERE note_key=?').get(key)
+    || sql.prepare('SELECT collect_fee FROM xsl_house_ecash_withdrawals WHERE note_key=?').get(key))?.collect_fee || 0);
+  const knownFee = () => (Number.isSafeInteger(house.swapFeeGrains) ? house.swapFeeGrains : 0);
+  // What a note will put in the account, as far as can be told before the swap.
+  const expectedCredit = (amount, ownFee = 0) => Math.max(0, Math.min(amount - (ownFee || 0), amount - knownFee()));
+  // What a deposit did credit (rows from before this rule were credited in full).
+  const creditOf = row => (row.state === 'DONE' ? (row.credited ?? row.amount - (row.own_fee || 0)) : expectedCredit(row.amount, row.own_fee));
   const depositSummary = row => ({ status: row.state === 'DONE' ? 'credited' : row.state === 'FAILED' ? 'failed' : 'pending',
-    requestId: row.request_id, amountGrains: creditOf(row), feeGrains: 0 });
+    requestId: row.request_id, amountGrains: creditOf(row), noteGrains: row.amount,
+    feeGrains: row.state === 'DONE' ? row.amount - creditOf(row) : knownFee() });
   const receiving = new Set(); // deposit rows this process is swapping right now
 
   function cleanNote(token) {
@@ -197,7 +204,9 @@ function createScrupleEcashPayments(deps) {
     if (decoded.amount < E().minDepositGrains) throw new Error(`The smallest ecash deposit is ${E().minDepositGrains} grains; this note is ${decoded.amount}.`);
     if (depositByKey(decoded.noteKey)?.state === 'DONE') throw new Error('This note was already used.');
     if (cancelledNote(decoded.noteKey)) throw new Error(CANCELLED_NOTE);
-    return { amountGrains: decoded.amount - ownNoteFee(decoded.noteKey) };
+    // The estimate needs the mint's fee; read it if this is the first thing asked since start-up.
+    if (!Number.isSafeInteger(house.swapFeeGrains)) { try { await exclusive(readHouse); } catch (_) { /* shown without the fee; the deposit itself credits what the mint passes on */ } }
+    return { amountGrains: expectedCredit(decoded.amount, ownNoteFee(decoded.noteKey)), noteGrains: decoded.amount, feeGrains: knownFee() };
   }
 
   async function requestDeposit({ userId, token, requestId, onQueue = null }) {
@@ -283,14 +292,18 @@ function createScrupleEcashPayments(deps) {
       const current = depositById(id);
       if (current.state === 'DONE') return { row: current, ledger: null };
       const hash = `ecash:${current.note_key}`;
-      if (!db.getLedgerByHash(hash, 'deposit')) {
-        db.createDepositRow({ userId: current.user_id, tableId: db.ACCOUNT, amountSats: creditOf(current), paymentHash: hash, bolt11: 'ecash', seatIndex: null });
-      }
-      const settled = db.settleDeposit(hash, creditOf(current));
+      // The mint's fee is the player's: credit what the house actually received.
+      // (Never more than a site note's own amount without its old built-in extra.)
+      const credit = Math.min(received.received, current.amount - (current.own_fee || 0));
+      const existing = db.getLedgerByHash(hash, 'deposit');
+      if (!existing) {
+        db.createDepositRow({ userId: current.user_id, tableId: db.ACCOUNT, amountSats: credit, paymentHash: hash, bolt11: 'ecash', seatIndex: null });
+      } else if (existing.amount_sats !== credit) throw new Error('the ledger already holds this note for a different amount');
+      const settled = db.settleDeposit(hash, credit);
       if (settled.status !== 'settled') throw new Error(`the ledger already holds this note as ${settled.status}`);
       db.getAccountBalance(current.user_id); // moves the settled deposit into the account, as on-chain deposits do
-      sql.prepare("UPDATE xsl_ecash_deposits SET state='DONE', received=?, fee=?, last_error=NULL, updated_at=? WHERE id=?")
-        .run(received.received, current.amount - received.received, nowSec(), id);
+      sql.prepare("UPDATE xsl_ecash_deposits SET state='DONE', received=?, fee=?, credited=?, last_error=NULL, updated_at=? WHERE id=?")
+        .run(received.received, current.amount - received.received, credit, nowSec(), id);
       // A replayed answer was already counted the first time the wallet was read.
       if (!received.reused && house.balance !== null) house.balance += received.received;
       return { row: depositById(id), ledger: db.getLedgerByHash(hash, 'deposit') };
@@ -348,7 +361,10 @@ function createScrupleEcashPayments(deps) {
     }
     return { kind: 'ecash', status, requestId: e.request_id, paymentHash: e.request_id, amountGrains: e.amount, amountSats: e.amount,
       // What the note holds on top of the amount, to pay the mint when a wallet imports it.
-      collectFeeGrains: e.collect_fee || 0,
+      collectFeeGrains: Math.max(0, e.collect_fee || 0),
+      // What the note itself is worth: the amount (the house pays for making it).
+      // A few notes from one earlier day carried their own making fee instead.
+      noteGrains: e.collect_fee === null ? null : e.amount + e.collect_fee, makeFeeGrains: Math.max(0, -(e.collect_fee || 0)),
       // What cancelling cost the player (the mint's fees), once it is cancelled.
       cancelFeeGrains: e.cancel_fee_charged || 0, refundedGrains: e.state === 'FAILED' ? e.amount - (e.cancel_fee_charged || 0) : null,
       note, createdAt: e.created_at, issuedAt: e.issued_at, collectedAt: e.collected_at };
@@ -445,10 +461,13 @@ function createScrupleEcashPayments(deps) {
     if (row.status !== 'reserved' || e.state !== 'RESERVED') return; // REVIEW waits for the operator
     if (!withdrawalsEnabled()) return; // nothing new is sent while payments are paused
 
-    // The note is for exactly what left the account. The mint keeps its swap fee
-    // from the player's wallet when the note is imported, and the page says so.
-    // (For a while the house made the note that much bigger; a withdrawal that
-    // was already given an extra keeps it, so a retry asks for the same note.)
+    // The note is for exactly what left the account. The HOUSE pays the mint's
+    // fee for making it (owner's decision, 2026-12-23: a withdrawal should cost
+    // the player as little as ecash can); the mint keeps one more fee from the
+    // player's wallet when the note is imported, and the page says so.
+    // `collect_fee` is what the note holds on top of the amount: nothing now. An
+    // earlier withdrawal that was given an extra (or carried its own making fee)
+    // keeps it, so a retry always asks for the same note.
     let collectFee = e.collect_fee;
     if (collectFee === null) {
       collectFee = 0;
@@ -504,6 +523,11 @@ function createScrupleEcashPayments(deps) {
     })();
     observe(id, 'ecash_withdrawal_issued', now() - started);
     console.log(`[Ecash] Withdrawal note made: ${e.amount} grains, player ${short(e.user_id)}, request ${short(e.request_id)}`);
+    // The house pays for making a note: normally one swap. More than that means
+    // the note took several swaps (a wallet in many small notes), which is worth knowing.
+    if (Number.isSafeInteger(house.swapFeeGrains) && sent.fee > house.swapFeeGrains && !sent.reused) {
+      alertOnce('note-fee', `Ecash withdrawal ${id}: making the note cost the house ${sent.fee} grains at the mint instead of the usual ${house.swapFeeGrains}. If this repeats, the house ecash wallet may hold too many small notes.`, 6 * 60 * 60 * 1000);
+    }
     // Our copy is stored; the helper may drop its own. Not critical if it fails.
     try { await ecash.forget(reference); } catch (_) { /* retried implicitly: the helper keeps it, encrypted with the wallet */ }
     notify(id);
@@ -666,14 +690,15 @@ function createScrupleEcashPayments(deps) {
   }
 
   // The largest ecash withdrawal the house ecash wallet could pay right now:
-  // what it holds, less what waiting withdrawals will take, less the two swap
-  // fees a note costs. Unknown (null) until the wallet has been read.
+  // what it holds, less what waiting withdrawals will take, less the swap fee
+  // a note costs to make. Unknown (null) until the wallet has been read.
   function payableGrains() {
     const fee = house.swapFeeGrains;
     if (house.balance === null || !Number.isSafeInteger(fee)) return null;
-    const spoken = sql.prepare("SELECT COALESCE(SUM(amount + COALESCE(collect_fee, ?) + ?),0) AS t FROM xsl_ecash_withdrawals WHERE state='RESERVED'").get(fee, fee).t
+    const spoken = sql.prepare("SELECT COALESCE(SUM(amount + COALESCE(collect_fee, 0) + ?),0) AS t FROM xsl_ecash_withdrawals WHERE state='RESERVED'").get(fee).t
       + sql.prepare("SELECT COALESCE(SUM(amount + collect_fee + ?),0) AS t FROM xsl_house_ecash_withdrawals WHERE state='RESERVED'").get(fee).t;
-    return Math.max(0, house.balance - spoken - 2 * fee);
+    // A new note costs the house its amount and the mint's fee for making it.
+    return Math.max(0, house.balance - spoken - fee);
   }
 
   // ---- cancelling an uncollected note ------------------------------------------
@@ -720,7 +745,7 @@ function createScrupleEcashPayments(deps) {
         let decoded;
         try { decoded = await ecash.decode(unseal(before.note_enc)); }
         catch (_) { throw new Error('This withdrawal cannot be cancelled right now.'); }
-        if (!/^[0-9a-f]{64}$/.test(decoded.noteKey || '') || !(decoded.amount >= before.amount)) throw new Error('This withdrawal cannot be cancelled right now.');
+        if (!/^[0-9a-f]{64}$/.test(decoded.noteKey || '') || !(decoded.amount >= before.amount + Math.min(0, before.collect_fee || 0))) throw new Error('This withdrawal cannot be cancelled right now.');
         key = decoded.noteKey;
       }
       const marked = sql.transaction(() => {
@@ -785,8 +810,8 @@ function createScrupleEcashPayments(deps) {
       alertOnce(`cancel:${id}`, `Ecash withdrawal ${id}: cancelling could not be completed yet (${String(error.code || 'error')}): ${error.message}. It is retried.`);
       return;
     }
-    // The note must be worth at least the withdrawal (it is normally exactly that).
-    if (received.noteKey !== e.cancel_note_key || !Number.isSafeInteger(received.amount) || received.amount < e.amount
+    // The note must be worth what was made for this withdrawal: the amount, less the making fee it carried.
+    if (received.noteKey !== e.cancel_note_key || !Number.isSafeInteger(received.amount) || received.amount < e.amount + Math.min(0, e.collect_fee || 0)
       || !Number.isSafeInteger(received.received) || received.received <= 0 || received.received > received.amount) {
       sql.prepare("UPDATE xsl_ecash_withdrawals SET state='REVIEW', last_error='cancel: unexpected answer' WHERE ledger_id=?").run(id);
       alert(`Ecash withdrawal ${id} (${e.amount} grains, player ${short(e.user_id)}): the helper's answer to taking the cancelled note back does not match it. Nothing was refunded. Operator review required.`);
@@ -801,6 +826,8 @@ function createScrupleEcashPayments(deps) {
       if (!db.transitionLedgerStatus(id, ['in_flight'], 'failed')) return null;
       const ledger = db.getLedgerById(id);
       const backFee = received.amount - received.received;
+      // A cancelled note costs two swaps (making it, taking it back). Both are
+      // the player's, so cancelling can never be used to drain the house.
       const charged = Math.min(ledger.amount_sats, (current.fee || 0) + backFee);
       if (ledger.amount_sats - charged > 0) db.creditAccount(ledger.user_id, ledger.table_id, 'withdrawal_refunded', ledger.amount_sats - charged);
       db.updateLedgerStatus(id, 'refunded', { settledAt: nowSec() });
@@ -906,12 +933,13 @@ function createScrupleEcashPayments(deps) {
   function report() {
     const one = (q) => sql.prepare(q).get();
     // A site note deposited straight back returns its collecting fee to the house: not credited, and not a cost after all.
-    const deposits = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount - COALESCE(own_fee,0)),0) AS grains, COALESCE(SUM(fee),0) - COALESCE(SUM(own_fee),0) AS fees FROM xsl_ecash_deposits WHERE state='DONE'");
+    // What a deposit cost the house: what it credited beyond what the mint passed on (nothing, since players pay the fee).
+    const deposits = one("SELECT COUNT(*) AS n, COALESCE(SUM(COALESCE(credited, amount - COALESCE(own_fee,0))),0) AS grains, COALESCE(SUM(COALESCE(credited, amount - COALESCE(own_fee,0)) - received),0) AS fees FROM xsl_ecash_deposits WHERE state='DONE'");
     // A note costs the house its own swap fee and the collecting fee put inside it.
     const issued = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS grains, COALESCE(SUM(fee),0) + COALESCE(SUM(collect_fee),0) AS fees FROM xsl_ecash_withdrawals WHERE state IN ('UNCLAIMED','COLLECTED')");
     const uncollected = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS grains, MIN(issued_at) AS oldest FROM xsl_ecash_withdrawals WHERE state='UNCLAIMED'");
     // A cancelled withdrawal cost two swaps: making the note and taking it back.
-    const cancelled = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS grains, COALESCE(SUM(fee),0) AS fees FROM xsl_ecash_withdrawals WHERE state='FAILED' AND last_error='cancelled'");
+    const cancelled = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS grains, COALESCE(SUM(fee),0) - COALESCE(SUM(cancel_fee_charged),0) AS fees FROM xsl_ecash_withdrawals WHERE state='FAILED' AND last_error='cancelled'");
     const waiting = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS grains FROM xsl_ecash_withdrawals WHERE state='RESERVED'");
     const review = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS grains FROM xsl_ecash_withdrawals WHERE state='REVIEW'");
     const pending = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS grains FROM xsl_ecash_deposits WHERE state='PENDING'");
@@ -925,7 +953,14 @@ function createScrupleEcashPayments(deps) {
       pendingDeposits: { count: pending.n, grains: pending.grains },
       waitingWithdrawals: { count: waiting.n, grains: waiting.grains },
       review: { count: review.n, grains: review.grains },
+      // Mint fees that came out of the HOUSE's money (owner withdrawals, and
+      // anything a player was not charged). Player payments should add nothing here.
       swapFeesPaidGrains: deposits.fees + issued.fees + cancelled.fees + owner.fees,
+      // Mint fees that came out of PLAYERS' money, all of it paid to the mint: on
+      // deposits, for making notes, and for cancelling them. None of it is the site's.
+      playerMintFeesGrains: one("SELECT COALESCE(SUM(amount - credited),0) AS t FROM xsl_ecash_deposits WHERE state='DONE' AND credited IS NOT NULL").t
+        + one("SELECT COALESCE(SUM(MAX(0, -COALESCE(collect_fee,0))),0) AS t FROM xsl_ecash_withdrawals WHERE state IN ('UNCLAIMED','COLLECTED')").t
+        + one("SELECT COALESCE(SUM(cancel_fee_charged),0) AS t FROM xsl_ecash_withdrawals WHERE state='FAILED' AND last_error='cancelled'").t,
       // The owner's own withdrawals of spare house money, and what could be taken out now.
       house: { ...houseAvailable(), taken: { count: owner.n, grains: owner.grains },
         withdrawals: sql.prepare('SELECT id FROM xsl_house_ecash_withdrawals ORDER BY id DESC LIMIT 25').all().map(r => publicHouseWithdrawal(r.id)) },

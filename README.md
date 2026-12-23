@@ -12,10 +12,12 @@ The live site runs with `SCRUPLE_ENABLED=true`:
   grains, buy-in 200,000 to 1,000,000 grains (100,000,000 grains are 1 XSL). The
   home page redirects to it.
 - **Station 100** at `/station100` stays open as a play-money table.
-- Deposits go to a personal on-chain address and are credited within seconds
-  of being sent, before they confirm. Withdrawals go to any Scruple address the
-  player enters, less a flat 1,000-grain fee, are paid only from confirmed
-  coins, and are final after two confirmations.
+- Money comes in and goes out as Scruple ecash only. A deposit is a note
+  pasted or scanned into the account; it is credited in seconds, less the
+  mint's 1-grain fee. A withdrawal is a note for exactly the amount, made in
+  seconds; the house pays the mint for making it, and the mint takes 1 grain
+  when the player's wallet imports it. The site takes nothing on payments.
+  There are no on-chain deposits or withdrawals.
 - The house takes a rake of 2.5% of each pot that sees a flop, at most 20,000
   grains a hand. Nothing is taken from a hand that ends before the flop.
 - The page is served with the old name crossed out ("~~Satoshi~~ Scruple Stacks").
@@ -74,7 +76,7 @@ npm run dev
 
 Visit `http://localhost:3001/station100`. With both real-money switches off this is a labeled demo that needs no wallet or node.
 
-To work on the Scruple table, run a private node (`scruple node --network devnet --txindex`), build the helper (`cargo build --release` in `tools/scruple-teller`), create a wallet, and set the Scruple section of `.env` with `SCRUPLE_NETWORK=devnet`. Devnet coins are mined locally and are worth nothing.
+To work on the Scruple table with ecash, see `scripts/run-local-ecash.cjs` and `ecash-upgrade/ARCHITECTURE.md`: it needs the `scruple-ecash-teller` helper and a mint.
 
 For six persistent demo opponents, run `DEMO_ORIGIN=http://127.0.0.1:3001 npm run demo:bots`
 in another terminal. Bots use their own private cards, hand strength, wager size,
@@ -102,7 +104,7 @@ SMOKE_ORIGIN=http://localhost:39007 SMOKE_MOBILE=true SMOKE_PLAY_THROUGH=true no
 - `packages/backend`: Express, Socket.IO, SQLite, the authoritative engine, the Scruple and Lightning cashiers, authentication, and admin endpoints.
 - `packages/frontend`: vanilla browser client with no build step; NIP-07 sign-in with a NIP-46 fallback.
 - `packages/shared`: secure shuffle and hand evaluation.
-- `tools/scruple-teller`: small Rust helper over the official Scruple wallet library. It derives deposit addresses and signs withdrawals; it never broadcasts.
+- `tools/scruple-ecash-teller`: small Rust helper over the Scruple mint's wallet library. It swaps ecash notes in and out of the house ecash wallet.
 - `deployment`: provisioning, release and backup scripts, Nginx, the Scruple and Lightning runbooks, and the dated release records in `deployment/logs/`.
 - `scripts`: demo bots, a local smoke test, and the table artwork builder (see `TABLE-ASSETS.md` for the artwork contract).
 

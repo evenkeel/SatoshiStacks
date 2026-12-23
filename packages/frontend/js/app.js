@@ -545,7 +545,7 @@ const profileEditor = window.StacksProfile.createEditor({
   getSigner: () => localProfileSigner || (localStorage.getItem('ss_authMethod') === 'nip07' ? window.nostr : nip46Signer),
   focus: focusDialog,
   restore: restoreDialogFocus,
-  onFund: amount => { depositTab = 'ecash'; showAccountDeposit(amount); },
+  onFund: amount => showAccountDeposit(amount),
   onSave(profile, availableSats) {
     availableCashoutSats = Number(availableSats || 0);
     myNostrName = profile.display_name || profile.name || null;
@@ -916,8 +916,6 @@ let walletRequestPending = false;
 // Ecash, on a site that offers it (the server sends `ecash` with the wallet state).
 let ecashOffer = null;        // limits and this player's withdrawal notes
 let ecashNetwork = null;
-let depositTab = 'onchain';   // which deposit screen was last chosen
-let withdrawTab = 'onchain';  // which withdrawal form is showing
 let ecashDeposit = null;      // { requestId, token } of the deposit being sent
 let ecashWithdrawal = null;   // { requestId, amount } of the withdrawal being sent
 let ecashShownNote = null;    // the withdrawal note on screen
@@ -1265,8 +1263,6 @@ function setupCommonSocketHandlers() {
       ecashShownNote = null; walletView = 'cashout'; lastCashoutView = '';
     }
     if (['cashout','cashout-pending'].includes(walletView)) renderCashoutState(state);
-    // The deposit screen keeps its address and QR code; only the list of coins on their way is redrawn.
-    if (walletView === 'scruple-deposit' && state.scruple && $('scrupleIncoming')) $('scrupleIncoming').innerHTML = window.StacksWalletUI.incomingHTML(state.scruple);
     if (walletView === 'buyin-invoice' && activeBuyinDetails) {
       const deposit = (state.deposits || []).find(row => row.payment_hash === activeBuyinDetails.paymentHash);
       if (!deposit || deposit.status !== 'pending') {
@@ -1305,21 +1301,10 @@ function setupCommonSocketHandlers() {
     requestWalletState();
     if (accountCurrency !== 'grains') return;
     showToast(`${fmtAccount(amountSats)} added to your account.`, 'info');
-    if (walletView === 'scruple-deposit') startCashout();
-  });
-  // Scruple: the player's own permanent deposit address.
-  socket.on('deposit-address', details => {
-    if (!details || details.userId !== myPubkeyHex || details.tableId !== myTableId) return;
-    walletRequestPending = false;
-    if (walletView !== 'deposit-preparing') return;
-    fetchWalletState().then(state => {
-      if (state.scruple?.depositAddress) showScrupleDeposit(state.scruple, scrupleDepositNeeded);
-      else { walletView = 'cashout'; lastCashoutView = ''; renderCashoutState(state); }
-    }).catch(error => showToast(error.message));
   });
   socket.on('cashout-pending', () => {
     walletView = 'cashout-pending';
-    showWalletModal('Withdrawal pending', `<p class="wallet-status" role="status">The withdrawal amount is reserved in your account. ${accountCurrency === 'grains' ? 'Sending it to the Scruple network…' : 'Waiting for the Lightning payment result…'}</p>`);
+    showWalletModal('Withdrawal pending', `<p class="wallet-status" role="status">The withdrawal amount is reserved in your account. Waiting for the Lightning payment result…</p>`);
     requestWalletState();
   });
   socket.on('cashout-result', (res) => {
@@ -1357,7 +1342,12 @@ function setupCommonSocketHandlers() {
     if (!reply || reply.checkId !== ecashCheck.id || walletView !== 'ecash-deposit') return;
     const status = $('ecashNoteStatus'), button = $('ecashDepositBtn');
     if (!status || !button) return;
-    if (reply.ok) { status.textContent = `This note is worth ${fmtAccount(reply.amountGrains)}. All of it will be added to your account.`; status.classList.remove('is-error'); }
+    if (reply.ok) {
+      const worth = Number(reply.noteGrains) || Number(reply.amountGrains), fee = worth - Number(reply.amountGrains);
+      status.textContent = fee > 0 ? `This note is worth ${fmtAccount(worth)}. ${fmtAccount(reply.amountGrains)} will be added to your account, after the mint's ${fmtAccount(fee)} fee.`
+        : `This note is worth ${fmtAccount(worth)}. It will be added to your account, less the mint's fee.`;
+      status.classList.remove('is-error');
+    }
     else { status.textContent = reply.message || 'That note could not be read.'; status.classList.add('is-error'); }
     button.disabled = !reply.ok;
   });
@@ -3084,22 +3074,8 @@ function requestRealMoneyBuyin() {
   if (slider && amt) slider.addEventListener('input', () => { amt.textContent = fmt(Number(slider.value)); });
 }
 
-// ---- Scruple deposits: one permanent address per player, no invoice ----
+// What a pending buy-in or username purchase still needs, kept across the deposit screen.
 let scrupleDepositNeeded = 0;
-let scrupleDepositAddress = null;
-function showScrupleDeposit(scruple, needed = 0) {
-  walletView = 'scruple-deposit';
-  scrupleDepositAddress = scruple.depositAddress;
-  showWalletModal('Deposit Scruple', window.StacksWalletUI.depositHTML(scruple, needed, ecashOffer));
-  const qr = $('scrupleDepositQR');
-  if (qr && typeof QRCode !== 'undefined') new QRCode(qr, { text: scruple.depositAddress, width: 180, height: 180, correctLevel: QRCode.CorrectLevel.M });
-  else if (qr) qr.remove();
-}
-async function copyScrupleAddress() {
-  if (!scrupleDepositAddress) return;
-  try { await navigator.clipboard.writeText(scrupleDepositAddress); showToast('Deposit address copied.', 'info'); }
-  catch (_) { showToast('Clipboard unavailable. Select the address and copy it, or scan the QR code.'); }
-}
 
 // ---- Ecash deposits: paste or scan a note, see what it is worth, deposit ----
 function showEcashDeposit(state, needed = 0, restore = {}) {
@@ -3287,27 +3263,16 @@ async function confirmEcashCashout() {
   finally { walletBusy = false; updateWalletButtons(); }
 }
 
-async function showAccountDeposit(defaultAmount, forceOnchain = false) {
+async function showAccountDeposit(defaultAmount) {
   try {
     const state = await fetchWalletState();
-    // Where ecash is the only way in, its own switch decides whether deposits are open.
-    const ecashOnly = !!state.ecash && state.scruple?.onchain === false;
-    if (ecashOnly ? !state.ecash.depositsEnabled : !state.depositsEnabled) {
-      walletView = 'cashout'; lastCashoutView = ''; renderCashoutState(state); return;
-    }
     if (state.rail === 'scruple') {
-      const needed = Number.isSafeInteger(defaultAmount) && defaultAmount > 0 ? defaultAmount : 0;
-      if (state.ecash && (ecashOnly || (depositTab === 'ecash' && !forceOnchain))) { showEcashDeposit(state, needed); return; }
-      if (state.scruple?.depositAddress) { showScrupleDeposit(state.scruple, needed); return; }
-      if (!socket?.connected || !mySessionToken || walletRequestPending) return;
-      walletRequestPending = true;
-      scrupleDepositNeeded = needed;
-      walletView = 'deposit-preparing';
-      showWalletModal('Deposit Scruple', '<p role="status">Getting your deposit address…</p>');
-      socket.emit('account-deposit-request', { tableId: myTableId, sessionToken: mySessionToken });
-      setTimeout(() => { if (walletView === 'deposit-preparing') { walletRequestPending = false; startCashout(); } }, 15000);
+      // Scruple comes in as ecash, and only as ecash.
+      if (!state.ecash?.depositsEnabled) { walletView = 'cashout'; lastCashoutView = ''; renderCashoutState(state); return; }
+      showEcashDeposit(state, Number.isSafeInteger(defaultAmount) && defaultAmount > 0 ? defaultAmount : 0);
       return;
     }
+    if (!state.depositsEnabled) { walletView = 'cashout'; lastCashoutView = ''; renderCashoutState(state); return; }
     const pending = state.deposits.find(row => row.status === 'pending' && row.bolt11 && row.expiresAt > Date.now()/1000);
     if (pending) { showBuyinInvoice({bolt11:pending.bolt11, amountSats:pending.amount_sats,
       paymentHash:pending.payment_hash, expiresAt:pending.expiresAt}); return; }
@@ -3430,24 +3395,23 @@ async function fetchWalletState() {
 
 function renderCashoutState(state) {
   if (!['cashout','cashout-pending'].includes(walletView)) return;
-  const signature = JSON.stringify([state.availableSats,state.error,state.withdrawalsEnabled,state.depositsEnabled,state.payments,state.tableStackSats,state.seated,state.canReturnStack,state.transfers,state.lightningStatus,state.canBuyIn,state.pendingWithdrawalSats,state.deposits,state.rail,state.scruple,state.ecash,withdrawTab]);
+  const signature = JSON.stringify([state.availableSats,state.error,state.withdrawalsEnabled,state.depositsEnabled,state.payments,state.tableStackSats,state.seated,state.canReturnStack,state.transfers,state.lightningStatus,state.canBuyIn,state.pendingWithdrawalSats,state.deposits,state.rail,state.scruple,state.ecash]);
   if (signature === lastCashoutView && walletView !== 'cashout-pending') return;
   lastCashoutView = signature;
   const invoice = $('cashoutInvoice')?.value;
   const withdrawalAmount = $('withdrawalAmount')?.value;
-  const scrupleAddress = $('scrupleAddress')?.value;
   const ecashAmount = $('ecashWithdrawalAmount')?.value;
   const typing = document.activeElement?.id;
   // A background refresh must not fold away the section the player has open.
   const unfolded = [...($('walletModal')?.querySelectorAll('details[id][open]') || [])].map(el => el.id);
   walletView = 'cashout';
-  showWalletModal(`Your ${SITE_NAME_HTML} account`, window.StacksWalletUI.cashoutHTML(state, { withdrawTab }));
+  showWalletModal(`Your ${SITE_NAME_HTML} account`, window.StacksWalletUI.cashoutHTML(state));
   for (const id of unfolded) if ($(id)) $(id).open = true;
+  syncWithdrawButton();
   if (withdrawalAmount && $('withdrawalAmount')) $('withdrawalAmount').value=withdrawalAmount;
-  if (scrupleAddress && $('scrupleAddress')) $('scrupleAddress').value=scrupleAddress;
   if (ecashAmount && $('ecashWithdrawalAmount')) $('ecashWithdrawalAmount').value=ecashAmount;
   // A background refresh must not take the cursor out of the field being typed in.
-  if (['scrupleAddress','withdrawalAmount','ecashWithdrawalAmount'].includes(typing) && $(typing)) $(typing).focus();
+  if (['withdrawalAmount','ecashWithdrawalAmount'].includes(typing) && $(typing)) $(typing).focus();
   if (invoice && $('cashoutInvoice')) { $('cashoutInvoice').value=invoice; $('cashoutInvoice').closest('details').open=true; }
 }
 async function startCashout() {
@@ -3499,42 +3463,9 @@ async function confirmCashout(usePastedInvoice=false) {
 // ---- Scruple withdrawals: an address and an amount ----
 // The request id travels with the request. Sending the same details again
 // after a lost reply repeats the id, and the server never pays one id twice.
-let scrupleWithdrawal = null;
 function newRequestId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
 }
-async function confirmScrupleCashout() {
-  if (walletBusy) return;
-  const blocked = walletBlockedReason();
-  if (blocked) { showToast(blocked); return; }
-  const token = mySessionToken;
-  const address = ($('scrupleAddress')?.value || '').trim();
-  const amount = Number($('withdrawalAmount')?.value);
-  walletBusy = true;
-  document.querySelectorAll('#walletModal .wallet-btn').forEach(button => { button.disabled = true; });
-  try {
-    const funds = await fetchWalletState();
-    if (funds.error) throw new Error(funds.error);
-    if (!funds.withdrawalsEnabled) throw new Error('Withdrawals are temporarily unavailable. Your balance remains recorded.');
-    const limits = funds.scruple || {};
-    if (!address) throw new Error('Enter the Scruple address to send to.');
-    if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('Enter a whole number of grains.');
-    if (amount > funds.availableSats) throw new Error('Choose an amount within your available balance.');
-    if (amount < limits.minWithdrawalGrains) throw new Error(`The smallest withdrawal is ${fmtAccount(limits.minWithdrawalGrains)}.`);
-    if (token !== mySessionToken || !socket?.connected) throw new Error('Your session changed. Reconnect and check your balance before withdrawing.');
-    if (!scrupleWithdrawal || scrupleWithdrawal.address !== address || scrupleWithdrawal.amount !== amount) {
-      scrupleWithdrawal = { requestId: newRequestId(), address, amount };
-    }
-    walletView = 'cashout-pending';
-    socket.emit('cashout-request', { tableId: myTableId, sessionToken: token, address, amount, requestId: scrupleWithdrawal.requestId });
-    showWalletModal('Withdrawal pending', '<p class="wallet-status" role="status">Request sent. Waiting for the server to reserve your balance and send the payment…</p>');
-  } catch (error) {
-    showToast(error.message || 'Withdrawal canceled');
-    document.querySelectorAll('#walletModal .wallet-btn').forEach(button => { button.disabled = false; });
-  }
-  finally { walletBusy = false; updateWalletButtons(); }
-}
-
 async function payBuyinWithWallet() {
   if (walletBusy || !activeBuyinInvoice) return;
   walletBusy = true;
@@ -3627,6 +3558,12 @@ document.addEventListener('click', e => {
   if (e.target.id === 'walletModal') closeWalletModal();
   else if (e.target.id === 'profileOverlay') profileEditor.close();
 });
+
+// The Withdraw button says whether its form is open.
+function syncWithdrawButton() {
+  const form = $('walletWithdraw'), button = document.querySelector('[data-action="toggle-withdraw"]');
+  if (form && button) button.setAttribute('aria-expanded', String(form.open));
+}
 
 function closeWalletModal() {
   stopEcashScan();
@@ -4017,19 +3954,17 @@ document.addEventListener('click', (e) => {
     case 'account-deposit-invoice': requestAccountDeposit(); break;
     case 'return-table-stack': returnTableStack(); break;
     case 'account-buyin': requestRealMoneyBuyin(); break;
+    case 'toggle-withdraw': {
+      const form = $('walletWithdraw');
+      if (!form) break;
+      form.open = !form.open;
+      syncWithdrawButton();
+      if (form.open) { centerWalletModalOverTable(); form.scrollIntoView({ block: 'nearest' }); form.querySelector('input:not([disabled]), button.wallet-tab')?.focus({ preventScroll: true }); }
+      break;
+    }
     case 'generate-buyin-invoice': generateBuyinInvoice(); break;
     case 'confirm-cashout': confirmCashout(); break;
     case 'confirm-pasted-cashout': confirmCashout(true); break;
-    case 'confirm-scruple-cashout': confirmScrupleCashout(); break;
-    case 'copy-scruple-address': copyScrupleAddress(); break;
-    case 'deposit-tab-onchain': depositTab = 'onchain'; stopEcashScan(); showAccountDeposit(scrupleDepositNeeded, true); break;
-    case 'deposit-tab-ecash': depositTab = 'ecash'; showAccountDeposit(scrupleDepositNeeded); break;
-    case 'withdraw-tab-onchain':
-    case 'withdraw-tab-ecash':
-      withdrawTab = action === 'withdraw-tab-ecash' ? 'ecash' : 'onchain';
-      lastCashoutView = '';
-      fetchWalletState().then(renderCashoutState).catch(error => showToast(error.message));
-      break;
     case 'paste-ecash-note': pasteEcashNote(); break;
     case 'scan-ecash-note': startEcashScan(); break;
     case 'stop-ecash-scan': stopEcashScan(); break;

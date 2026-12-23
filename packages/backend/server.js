@@ -23,10 +23,8 @@ const {createLightningAddressHandler} = require('./services/lightning-address');
 const socketHandlers = require('./socket-handlers');
 const { createLightning } = require('./services/lightning');
 const { createPayments } = require('./services/payments');
-const { createScrupleNode } = require('./services/scruple-node');
 const { settleRetiredSnapshot } = require('./services/retired-tables');
 const siteStatus = require('./services/site-status');
-const { createScrupleTeller } = require('./services/scruple-teller');
 const { createScruplePayments } = require('./services/scruple-payments');
 const { createNoChain } = require('./services/scruple-no-chain');
 const { createScrupleEcash } = require('./services/scruple-ecash');
@@ -478,14 +476,9 @@ if (config.SCRUPLE_ENABLED) {
   }
   const reportWalletReady = createReadinessWatch({ send: alerts.send });
   const S = config.SCRUPLE;
-  // With the on-chain rail switched off there is no node and no hot wallet:
-  // the payments service is shown an empty chain and ecash is the only rail.
-  const chain = config.SCRUPLE_ONCHAIN_ENABLED ? {
-    node: createScrupleNode({ rpc: S.rpc, cookieFile: S.cookieFile, timeoutMs: S.rpcTimeoutMs }),
-    teller: createScrupleTeller({ tellerPath: S.tellerPath, walletPath: S.walletPath, rpc: S.rpc,
-      cookieFile: S.cookieFile, network: S.network, timeoutMs: S.tellerTimeoutMs }),
-  } : createNoChain({ network: S.network });
-  if (!config.SCRUPLE_ONCHAIN_ENABLED) console.log('[Scruple] On-chain deposits and withdrawals are switched off on this instance (SCRUPLE_ONCHAIN_ENABLED=false).');
+  // Ecash is the only rail. There is no node and no hot wallet: the accounts
+  // service (books, solvency, breaker, tables) is shown an empty chain.
+  const chain = createNoChain({ network: S.network });
   const scruplePayments = createScruplePayments({
     node: chain.node,
     teller: chain.teller,

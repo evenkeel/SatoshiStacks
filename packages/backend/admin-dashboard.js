@@ -434,7 +434,8 @@
           <dl class="money-list">
             <dt>Deposits credited</dt><dd>${amount(b.received)}</dd>
             <dt>Withdrawals paid</dt><dd>${amount(b.paidOut)}</dd>
-            <dt>House income</dt><dd>${amount(b.revenue)}</dd>
+            <dt>House income <small>(rake and usernames; nothing from payments)</small></dt><dd>${amount(b.revenue)}</dd>
+            ${b.mintFees ? `<dt>Mint fees on cancelled notes <small>(paid by players, to the mint)</small></dt><dd>${amount(b.mintFees)}</dd>` : ''}
             <dt>So players should be owed</dt><dd>${amount(b.expectedOwed)}</dd>
             <dt>Players are owed</dt><dd>${amount(b.owed)}</dd>
             <dt>Difference</dt><dd class="${b.differenceSats === 0 ? 'up' : 'down'}">${amount(b.differenceSats)}${b.differenceSats === 0 ? ' ✓' : ''}</dd>
@@ -454,7 +455,8 @@
               <dt>Counted as wallet</dt><dd>${e.walletGrains === null ? 'not read yet' : amount(e.walletGrains)} <small>(balance plus uncollected notes)</small></dd>
               <dt>Deposited as ecash</dt><dd>${amount(e.deposits.grains)} in ${count(e.deposits.count, 'deposit')}</dd>
               <dt>Withdrawn as ecash</dt><dd>${amount(e.withdrawals.grains)} in ${count(e.withdrawals.count, 'note')}</dd>
-              <dt>Swap fees paid</dt><dd>${amount(e.swapFeesPaidGrains)}</dd>
+              <dt>Mint fees players have paid <small>(to the mint, none to the site)</small></dt><dd>${amount(e.playerMintFeesGrains)}</dd>
+              <dt>Mint fees the house has paid <small>(your own withdrawals; should not grow from players)</small></dt><dd>${amount(e.swapFeesPaidGrains)}</dd>
               <dt>Deposits still pending</dt><dd class="${bad(e.pendingDeposits.count)}">${count(e.pendingDeposits.count, 'deposit')}${e.pendingDeposits.count ? `, ${amount(e.pendingDeposits.grains)}` : ''}</dd>
               <dt>Withdrawals waiting for a note</dt><dd class="${bad(e.waitingWithdrawals.count)}">${count(e.waitingWithdrawals.count, 'withdrawal')}${e.waitingWithdrawals.count ? `, ${amount(e.waitingWithdrawals.grains)}` : ''}</dd>
               <dt>Needs your review</dt><dd class="${bad(e.review.count + e.lostSends)}">${count(e.review.count, 'withdrawal')}${e.review.count ? `, ${amount(e.review.grains)}` : ''}${e.lostSends ? `; the helper reports ${count(e.lostSends, 'lost note')}` : ''}</dd>

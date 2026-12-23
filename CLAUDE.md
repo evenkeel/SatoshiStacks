@@ -3,7 +3,7 @@
 Context for any coding agent in `evenkeel/SatoshiStacks`. Read `README.md`, `deployment/scruple-runbook.md`, `ecash-upgrade/ARCHITECTURE.md` and `ecash-upgrade/ECASH_INTEGRATION.md` before touching money code. Work happens on the `ecash` branch.
 
 ## What this is
-A live (currently closed for construction) real-money Scruple poker site with a hardened custodial on-chain cashier. We are **adding Scruple eCash as a deposit and withdrawal method** for the existing accounts: private, free to the player, fast. Nothing more (see ecash-upgrade/ARCHITECTURE.md §1 for what's out of scope). We are **not** rewriting the engine, tables or on-chain cashier.
+A live (currently closed for construction) real-money Scruple poker site with a hardened custodial on-chain cashier. We are **adding Scruple eCash as a deposit and withdrawal method** for the existing accounts: private, fast, and nearly free (the player pays the mint's 1-grain swap fees). Nothing more (see ecash-upgrade/ARCHITECTURE.md §1 for what's out of scope). We are **not** rewriting the engine, tables or on-chain cashier.
 
 ## Stack
 - Node 24 (`.nvmrc`), npm workspaces: `packages/backend`, `packages/frontend`, `packages/shared`
@@ -28,7 +28,7 @@ A live (currently closed for construction) real-money Scruple poker site with a 
 1. **Don't touch the poker engine** (`poker-game.js`) or the betting path. eCash lives at the cashier only.
 2. **Swap on receipt.** Credit an account only after the mint has accepted the swap of an incoming `scashA` note.
 3. **Idempotency.** Persist a `request_id` before every mint call and reuse it on retry, the same way on-chain withdrawals use `requestId`.
-4. **Integer grains only.** Reuse the existing amount helpers. The house pays the mint's swap fee on deposits and on making a withdrawal note; the note is for exactly the amount, and the mint's 1-grain fee when the player's wallet imports it is the player's (the screen says so). A player who cancels a note pays the mint's two fees for that round trip (making it and taking it back), so cancelling cannot drain the house.
+4. **Integer grains only.** Reuse the existing amount helpers. **The site takes nothing on payments** (owner's decisions, 2026-12-23). A deposit credits what the mint passed on for the note (the player pays that swap fee). A withdrawal note is for exactly the amount: the house pays the mint for making it, and the mint takes its fee from the player's wallet when the note is imported. A cancelled note returns the amount less the two fees it cost (making it, taking it back), so cancelling cannot drain the house. Mint fees are never booked as house income. The screens say all of this.
 5. **One transaction per money move.** Ledger changes use `db.db.transaction`, like `table-transfers.js`.
 6. **Extend the books and solvency checks**, don't bypass them: the house's ecash balance is part of what backs `owedGrains`.
 7. **Feature flag:** everything sits behind `SCRUPLE_ECASH_ENABLED` (default false). With it off, behaviour and tests are byte-for-byte unchanged.

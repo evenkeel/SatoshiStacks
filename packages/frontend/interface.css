@@ -301,3 +301,12 @@ body.poker-app .wallet-disclaimer { margin: 12px 0 6px; padding: 10px 12px; bord
 /* Chat lines can be selected and copied (the page as a whole is not selectable). */
 .poker-app .chat-body, .poker-app .chat-body * { -webkit-user-select: text; user-select: text; }
 .poker-app .chat-box.reading .chat-body, body.poker-app.is-mobile .chat-body { cursor: text; }
+
+/* Deposit and Withdraw side by side; Withdraw is the green one and opens its form below. */
+/* (arcade.css colours every primary button through an :is() list that contains an id, so
+   this rule needs an id's weight to win: the never-matching #no-such-id supplies it.) */
+body.poker-app .wallet-modal .wallet-account .wallet-actions :is(.wallet-btn.wallet-btn-withdraw, #no-such-id) { --cap: var(--mint); --cap-edge: var(--mint-deep); --cap-text: var(--ink); }
+body.poker-app .wallet-btn.wallet-btn-withdraw[aria-expanded="true"] { transform: translateY(3px); box-shadow: 0 1px 0 var(--cap-edge), 0 2px 4px #0005; }
+.poker-app .wallet-fold-form > summary { display: none; }
+.poker-app .wallet-fold-form:not([open]) { display: none; }
+.poker-app .wallet-fold-form[open] { padding-top: 12px; }
