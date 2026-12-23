@@ -33,7 +33,7 @@ const rid = () => `request-${String(++requestCounter).padStart(6, '0')}`;
 beforeEach(() => {
   db.db.exec(`DELETE FROM xsl_withdrawal_txs; DELETE FROM xsl_deposit_addresses; DELETE FROM xsl_payment_events;
     DELETE FROM xsl_instant_credits; DELETE FROM xsl_rake; DELETE FROM xsl_state;
-    DELETE FROM xsl_ledger_entries; DELETE FROM xsl_wallet_credits; DELETE FROM xsl_account_transfers; DELETE FROM hand_snapshots;`);
+    DELETE FROM xsl_ledger_entries; DELETE FROM xsl_wallet_credits; DELETE FROM xsl_account_transfers; DELETE FROM hand_snapshots; DELETE FROM table_departures;`);
 });
 
 // A pretend Scruple chain plus a pretend hot wallet. Coins are keyed like the
@@ -1182,4 +1182,75 @@ test('if a deposit that was taken back arrives after all, the player gets it bac
   assert.equal(db.getAccountBalance('alice'), 200000, 'what was taken is returned');
   assert.deepEqual([status.ok, status.instantMissing, status.walletGrains, status.owedGrains], [true, 0, 300000, 300000]);
   assert.equal(ctx.payments.booksReport().differenceSats, 0);
+});
+
+// ------------------------------------------------- leaving and coming back
+
+test('no ratholing: for two hours a return to the table brings back at least the stack that left', async () => {
+  const ctx = setup();
+  const { minBuyin, maxBuyin } = FIXTURE_TABLE;
+  const big = maxBuyin + minBuyin;                       // left with more than the usual maximum
+  await deposit(ctx, 'alice', big + maxBuyin);
+  ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: maxBuyin });
+  ctx.game.players.find(p => p?.userId === 'alice').stack = big;   // she won a pot
+  assert.deepEqual(ctx.payments.returnStackToAccount({ userId: 'alice', tableId: 'testsilo' }), { amountSats: big });
+  const before = db.getAccountBalance('alice');
+  assert.throws(() => ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: minBuyin }),
+    new RegExp(`left this table with ${big.toLocaleString('en-US')} less than 2 hours ago`));
+  assert.throws(() => ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: maxBuyin }), /left this table/);
+  assert.equal(db.getAccountBalance('alice'), before, 'a refused buy-in moves nothing');
+  assert.equal(ctx.game.players.some(p => p?.userId === 'alice'), false);
+  // Someone else is not held to her stack, and she is not held to it at another time.
+  const { buyBack } = require('./table-transfers');
+  assert.equal(buyBack({ db, config: ctx.config, userId: 'alice', tableId: 'testsilo' }).minSats, big);
+  assert.equal(buyBack({ db, config: ctx.config, userId: 'bob', tableId: 'testsilo' }).minSats, 0);
+  assert.equal(buyBack({ db, config: ctx.config, userId: 'alice', tableId: 'testsilo', now: Date.now() + 2 * 60 * 60 * 1000 + 1000 }).minSats, 0, 'the window is two hours');
+  // Coming back with the full stack is allowed, above the table maximum, and clears the slate.
+  ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: big });
+  assert.equal(ctx.game.players.find(p => p?.userId === 'alice').stack, big);
+  assert.equal(db.getTableDeparture('alice', 'testsilo'), null);
+});
+
+test('leaving with no more than the minimum buy-in, or after two hours, leaves the usual limits', async () => {
+  const ctx = setup();
+  const { minBuyin, maxBuyin } = FIXTURE_TABLE;
+  await deposit(ctx, 'alice', maxBuyin * 2);
+  ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: minBuyin });
+  ctx.payments.returnStackToAccount({ userId: 'alice', tableId: 'testsilo' });
+  ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: minBuyin });
+  ctx.payments.returnStackToAccount({ userId: 'alice', tableId: 'testsilo' });
+  // An old departure with a big stack no longer binds.
+  db.db.prepare('UPDATE table_departures SET stack=?, left_at=? WHERE user_id=?').run(maxBuyin, Math.floor(Date.now() / 1000) - 2 * 60 * 60 - 5, 'alice');
+  ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: minBuyin });
+  assert.equal(ctx.game.players.find(p => p?.userId === 'alice').stack, minBuyin);
+});
+
+test('a busted player buys back into the same seat from the account: one debit, chips on the table', async () => {
+  const ctx = setup({ stacks: [FIXTURE_TABLE.maxBuyin] });
+  const { minBuyin, maxBuyin } = FIXTURE_TABLE;
+  await deposit(ctx, 'alice', maxBuyin * 2);
+  const seat = ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: minBuyin });
+  const player = ctx.game.players[seat];
+  // She loses it all to the other seat (the chips stay on the table).
+  ctx.game.players[0].stack += player.stack; player.stack = 0; player.busted = true; player.sittingOut = true;
+  const balance = db.getAccountBalance('alice');
+  assert.equal(ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: maxBuyin }), seat, 'the same seat');
+  assert.deepEqual([player.stack, player.busted, player.sittingOut], [maxBuyin, false, false]);
+  assert.equal(db.getAccountBalance('alice'), balance - maxBuyin);
+  // A repeated request (lost reply, second tab) finds chips there and debits nothing.
+  assert.equal(ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: maxBuyin }), seat);
+  assert.equal(db.getAccountBalance('alice'), balance - maxBuyin);
+  assert.equal(player.stack, maxBuyin);
+  // Too little in the account: nothing changes.
+  player.stack = 0; ctx.game.players[0].stack += maxBuyin;
+  db.debitAccount('alice', db.ACCOUNT, 'withdrawal_reserved', db.getAccountBalance('alice') - 1);
+  assert.throws(() => ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: minBuyin }), /Insufficient/);
+  assert.equal(player.stack, 0);
+  // Not while she is in a hand.
+  db.creditAccount('alice', db.ACCOUNT, 'withdrawal_refunded', maxBuyin);
+  ctx.game.handInProgress = true; player.participatedThisHand = true;
+  assert.throws(() => ctx.payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: minBuyin }), /Wait for the hand to end/);
+  assert.deepEqual([player.stack, db.getAccountBalance('alice')], [0, maxBuyin + 1]);
+  ctx.game.handInProgress = false;
+  clearTimeout(ctx.game.handStartTimeout);
 });

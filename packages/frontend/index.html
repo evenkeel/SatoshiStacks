@@ -12,7 +12,7 @@
 <link rel="manifest" href="/manifest.json?v=2">
 <link rel="icon" href="/img/brand-icon.svg?v=2" type="image/svg+xml">
 <link rel="stylesheet" href="/styles.css?v=31">
-<link rel="stylesheet" href="/interface.css?v=19">
+<link rel="stylesheet" href="/interface.css?v=21">
 <link rel="stylesheet" href="/club.css?v=6">
 <link rel="stylesheet" href="/motion.css?v=2">
 <link rel="stylesheet" href="/table-layout.css?v=10">
@@ -98,6 +98,7 @@
 <!-- Table Actions (Sit Out / Stand Up) -->
 <div class="table-actions-bar" id="tableActionsBar">
   <button type="button" class="table-action-btn resume" id="sitBackInBtn" style="display:none" data-action="sit-back-in">Sit Back In</button>
+  <button type="button" class="table-action-btn resume" id="postBlindBtn" style="display:none" data-action="post-blind">Post big blind &amp; play now</button>
   <button class="table-action-btn" id="sitOutBtn" data-action="sit-out">Sit Out Next Hand</button>
   <button class="table-action-btn stand-up" id="standUpBtn" data-action="stand-up">Stand Up</button>
 </div>
@@ -238,12 +239,9 @@
     <div id="profilePurchaseFields" hidden>
       <p class="profile-note" id="profilePurchaseInfo"></p>
       <p class="profile-note" id="profilePurchaseAvailability"></p>
-      <label class="login-backup-check"><input id="profilePurchaseConfirm" type="checkbox"> I authorize a one-time payment of ₿ 10,000 from my account balance for this username.</label>
-      <button class="wallet-btn secondary" type="button" id="profileFund" hidden>Add bitcoin to account</button>
+      <label class="login-backup-check"><input id="profilePurchaseConfirm" type="checkbox"> <span id="profilePurchaseConfirmText">I authorize a one-time payment from my account balance for this identifier.</span></label>
+      <button class="wallet-btn secondary" type="button" id="profileFund" hidden>Deposit ecash to pay for it</button>
     </div>
-    <label for="profilelightningAddress">Receive Lightning payments (optional)</label>
-    <input id="profilelightningAddress" type="text" maxlength="320" placeholder="you@your-wallet.com" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="profileReceivingHelp">
-    <p class="profile-note" id="profileReceivingHelp">With a purchased identifier, forward payments to your existing Lightning address. Payments go directly to that wallet and do not add to your poker balance. Leave blank to disable receiving.</p>
     <p id="profileStatus" role="status" aria-live="polite"></p>
     <button class="login-method-btn primary" id="profileSave" type="submit">Save public profile</button>
   </form>
@@ -265,23 +263,23 @@
 </div>
 </div>
 <!-- QR Code Library (for NIP-46 login) -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script src="/js/vendor/qrcode.min.js?v=1.0.0"></script>
 <!-- NIP-46 (Nostr Connect) dependencies from nostr-tools -->
-<script type="module" src="/js/nip46-loader.js?v=2"></script>
+<script type="module" src="/js/nip46-loader.js?v=3"></script>
 <!-- Socket.IO Client -->
 <script src="/socket.io/socket.io.js"></script>
 <script src="/js/providers.js?v=21"></script>
 <script src="/js/cards.js?v=27"></script>
 <script src="/js/amounts.js?v=3"></script>
-<script src="/js/wallet-ui.js?v=23"></script>
+<script src="/js/wallet-ui.js?v=25"></script>
 <script src="/js/hand-share.js?v=1"></script>
 <script src="/js/local-account.js?v=4"></script>
-<script src="/js/profile.js?v=7"></script>
+<script src="/js/profile.js?v=8"></script>
 <script src="/js/avatars.js?v=3"></script>
 <script src="/js/table-motion.js?v=4"></script>
 <script src="/js/pot-pile.js?v=3"></script>
 <script src="/js/responsive-table.js?v=1"></script>
-<script src="/js/app.js?v=75"></script>
+<script src="/js/app.js?v=78"></script>
 <script src="/js/desktop-table.js?v=9"></script>
 <script src="/js/table-themes.js?v=10"></script>
 </body>

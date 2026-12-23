@@ -1,7 +1,8 @@
-import { generateSecretKey, getPublicKey, finalizeEvent } from 'https://esm.sh/nostr-tools@2.23.1/pure';
-import { decode, nsecEncode, npubEncode } from 'https://esm.sh/nostr-tools@2.23.1/nip19';
-import { BunkerSigner, createNostrConnectURI, parseBunkerInput } from 'https://esm.sh/nostr-tools@2.23.1/nip46';
-import { SimplePool } from 'https://esm.sh/nostr-tools@2.23.1/pool';
+// nostr-tools 2.23.1, bundled into this site (js/vendor/nostr-tools.js) so no
+// third-party server can change the code that handles keys and sign-in.
+// Rebuild after upgrading nostr-tools: see js/vendor/README.md.
+import { generateSecretKey, getPublicKey, finalizeEvent, decode, nsecEncode, npubEncode,
+  BunkerSigner, createNostrConnectURI, parseBunkerInput, SimplePool } from '/js/vendor/nostr-tools.js?v=2.23.1';
 window.NostrNIP46 = {
   generateSecretKey,
   getPublicKey,

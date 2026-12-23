@@ -155,7 +155,10 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
       // never write a real-sat stack into the play-money column (keeps the two worlds
       // strictly separate so a play-money bug can't touch real funds).
       if (game.realMoney) {
-        db.creditAccount(userId, tableId, 'table_cashout', stack);
+        db.db.transaction(() => {
+          db.creditAccount(userId, tableId, 'table_cashout', stack);
+          db.recordTableDeparture(userId, tableId, stack);
+        })();
         return;
       }
       try {
@@ -251,14 +254,41 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
     // headers never decide whether an authenticated player can take a seat.
     socket.data.watchOnly = socket.handshake.auth?.watchOnly === true;
     const playEvents = new Set(['join-table', 'join-waitlist', 'waitlist-accept',
-      'action', 'sit-back-in', 'sit-out', 'rebuy', 'buyin-request']);
+      'action', 'sit-back-in', 'sit-out', 'post-blind', 'rebuy', 'buyin-request']);
     // Reject malformed packets before destructuring event payloads or hashing
     // tokens. A public observer must not be able to crash the process with null.
     const objectEvents = new Set(['observe-table', 'observer-authenticate', 'join-waitlist',
       'leave-waitlist', 'waitlist-accept', 'chat-message', 'join-table', 'action',
-      'sit-back-in', 'sit-out', 'rebuy', 'buyin-request', 'cashout-request', 'wallet-state-request', 'account-deposit-request', 'table-cashout-request',
+      'sit-back-in', 'sit-out', 'post-blind', 'rebuy', 'buyin-request', 'cashout-request', 'wallet-state-request', 'account-deposit-request', 'table-cashout-request',
       'ecash-deposit-request', 'ecash-cashout-request', 'ecash-cashout-cancel', 'ecash-note-check']);
+    // Every connection gets a small allowance of events that refills over time:
+    // far more than play needs, far less than a flood. Chat has its own, tighter one.
+    const bucket = { tokens: 40, at: Date.now() }, chat = { tokens: 5, at: Date.now() };
+    const take = (b, capacity, perSecond) => {
+      const t = Date.now();
+      b.tokens = Math.min(capacity, b.tokens + (t - b.at) / 1000 * perSecond);
+      b.at = t;
+      if (b.tokens < 1) return false;
+      b.tokens -= 1;
+      return true;
+    };
+    let flooding = 0;
     socket.use(([event, payload], next) => {
+      if (!take(bucket, 40, 8) || (event === 'chat-message' && !take(chat, 5, 0.5))) {
+        // Said once per burst; a connection that keeps flooding is dropped.
+        if (flooding++ === 0) socket.emit('error', { message: 'Too many requests. Slow down.' });
+        if (flooding > 200) socket.disconnect(true);
+        return;
+      }
+      flooding = 0;
+      // A table id is one of the configured tables, as a plain string. Anything
+      // else (an array, an object, a prototype name) is refused before a handler
+      // can use it as a map key or create a game for it.
+      if (payload && typeof payload === 'object' && payload.tableId !== undefined &&
+          (typeof payload.tableId !== 'string' || !Object.hasOwn(config.TABLE_CONFIGS, payload.tableId))) {
+        socket.emit('error', { message: 'Invalid table' });
+        return;
+      }
       if (objectEvents.has(event) && (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
           (payload.sessionToken !== undefined && (typeof payload.sessionToken !== 'string' || payload.sessionToken.length > 256)))) {
         socket.emit('error', { message: 'Invalid request payload' });
@@ -288,14 +318,14 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
         }
       }
       const actor = seated || (event === 'chat-message' ? observerSockets.get(socket.id) : null);
-      if (['action','sit-back-in','sit-out','rebuy','leave-table','chat-message'].includes(event) && actor?.userId) {
+      if (['action','sit-back-in','sit-out','post-blind','rebuy','leave-table','chat-message'].includes(event) && actor?.userId) {
         const player = db.getPlayerBySession(socket.data.sessionToken);
         if (!player || player.pubkey_hex !== actor.userId) {
           socket.emit('auth-error', { message: 'Session expired or signed out. Sign in again to resume.' });
           return;
         }
       }
-      if (seated && ['action','sit-back-in','sit-out','rebuy'].includes(event) && payload.tableId !== seated.tableId) {
+      if (seated && ['action','sit-back-in','sit-out','post-blind','rebuy'].includes(event) && payload.tableId !== seated.tableId) {
         socket.emit('error', { message: 'Invalid table for this seat' });
         return;
       }
@@ -404,6 +434,8 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
     socket.on('join-waitlist', ({ tableId }) => {
       const obs = observerSockets.get(socket.id);
       if (!obs || obs.tableId !== tableId) return;
+      // Only a signed-in player can hold a place in line (and a seat offer).
+      if (!obs.userId) { socket.emit('error', { message: 'Sign in to join the waitlist' }); return; }
 
       if (!waitlists.has(tableId)) waitlists.set(tableId, []);
       const wl = waitlists.get(tableId);
@@ -459,6 +491,8 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
         senderName = player?.nostrName || player?.username || 'Unknown';
         tableId = user.tableId;
       } else if (observer) {
+        // Chat is for signed-in players: an anonymous connection only watches.
+        if (!observer.userId) { socket.emit('error', { message: 'Sign in to chat' }); return; }
         senderName = observer.observerName;
         tableId = observer.tableId;
       } else {
@@ -716,6 +750,17 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
       }
     });
 
+    // A player who owes a blind chooses to post it now or wait for the big blind.
+    socket.on('post-blind', ({ tableId, post }) => {
+      const user = socketUsers.get(socket.id);
+      if (!user) { socket.emit('error', { message: 'Not authenticated' }); return; }
+      const game = games.get(tableId);
+      if (!game) { socket.emit('error', { message: 'Table not found' }); return; }
+      const result = game.setPostBlind(user.userId, post === true);
+      if (result.success) broadcastGameState(tableId);
+      else socket.emit('error', { message: result.error });
+    });
+
     socket.on('sit-out', ({ tableId }) => {
       const user = socketUsers.get(socket.id);
       if (!user) { socket.emit('error', { message: 'Not authenticated' }); return; }
@@ -791,9 +836,12 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
           socket.emit('error', { message: SAME_NETWORK_MESSAGE });
           return;
         }
+        // A seat that still holds chips is only being resumed: nothing is debited, and the page is told so.
+        const held = games.get(tableId).players.find(p => p?.userId === userId)?.stack || 0;
         const seatIndex = payments.buyInFromAccount({ userId, tableId, amountSats, player: playerData });
         resumeExistingSeat(socket, userId, tableId, playerData.nostr_name || playerData.username);
-        socket.emit('account-buyin-confirmed', { tableId, seatIndex, amountSats });
+        socket.emit('account-buyin-confirmed', { tableId, seatIndex, amountSats, added: held === 0 });
+        broadcastGameState(tableId);
         nostr.scheduleLiveActivityUpdate(tableId, games);
       } catch (e) {
         socket.emit('error', { message: e.message });

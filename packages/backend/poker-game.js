@@ -178,6 +178,9 @@ class PokerGame {
 
     // If hand is in progress, new player sits out until next hand
     const joinedMidHand = this.handInProgress;
+    // A seat taken at a running game waits for the big blind (or posts one to
+    // play sooner), so nobody gets free hands by choosing when to sit down.
+    const joinsRunningGame = this.players.filter(p => p && p.stack > 0 && !p.sittingOut).length >= 2;
 
     this.players[seatIndex] = {
       userId,
@@ -199,7 +202,9 @@ class PokerGame {
       timeBankPreflop: DEFAULT_TIME_BANK_MS,  // pre-flop time bank pool (ms)
       timeBankPostflop: DEFAULT_TIME_BANK_MS, // post-flop time bank pool (ms)
       handsDealtCount: 0,                      // track hands dealt for time bank growth
-      sittingOutNextHand: false                // deferred sit-out after timeout
+      sittingOutNextHand: false,               // deferred sit-out after timeout
+      owesBlind: joinsRunningGame,             // must post a big blind, or wait for it, before being dealt in
+      postBlindNext: false                     // chose to post it and play the next hand
     };
 
     if (joinedMidHand) this.recordEvent('seat-joined', {userId,username,seatIndex,stack:initialStack});
@@ -340,6 +345,9 @@ class PokerGame {
       return;
     }
 
+    // Who is dealt in, and where the button and blinds go.
+    const seats = this.seatHand();
+
     // Safe to commit to starting the hand now
     console.log(`[PokerGame ${this.tableId}] Starting hand #${this.handCount + 1}`);
     this.handInProgress = true;
@@ -376,7 +384,7 @@ class PokerGame {
         p.wonPot = false;
         p.hand = null;
         p._actedBet = null;
-        if (p.sittingOut || p.stack <= 0) {
+        if (p.sittingOut || p.stack <= 0 || !seats.in.has(p.seatIndex)) {
           p.folded = true;
           p.participatedThisHand = false;
         } else {
@@ -393,8 +401,8 @@ class PokerGame {
       }
     });
 
-    // Move dealer button — skip sitting-out players
-    this.dealerSeat = this.nextActiveSeat(this.dealerSeat);
+    // Move dealer button — skip sitting-out players and those waiting for the big blind
+    this.dealerSeat = seats.dealer;
 
     // Deal hole cards (only to participating players)
     for (let i = 0; i < 2; i++) {
@@ -406,23 +414,24 @@ class PokerGame {
     }
 
     // Post blinds — handle heads-up vs multi-way
-    const activePlayers = this.players.filter(p => p && !p.sittingOut && p.stack > 0);
-    const isHeadsUp = activePlayers.length === 2;
-
-    let sbSeat, bbSeat;
-    if (isHeadsUp) {
-      // Heads-up: dealer posts SB, other player posts BB
-      sbSeat = this.dealerSeat;
-      bbSeat = this.nextActiveSeat(this.dealerSeat);
-    } else {
-      // Multi-way: SB is left of dealer, BB is left of SB
-      sbSeat = this.nextActiveSeat(this.dealerSeat);
-      bbSeat = this.nextActiveSeat(sbSeat);
-    }
+    // Heads-up: dealer posts SB, other player posts BB.
+    // Multi-way: SB is left of dealer, BB is left of SB.
+    const isHeadsUp = seats.in.size === 2;
+    const sbSeat = seats.sb, bbSeat = seats.bb;
     this.histSbIdx = sbSeat;
     this.histBbIdx = bbSeat;
-    this.placeBet(sbSeat, this.smallBlind);
+    // A returning player who chose to post pays a full, live big blind wherever
+    // they sit (in the small blind's seat it replaces the small blind).
+    const returning = [...seats.in].filter(i => this.players[i].owesBlind && i !== bbSeat);
+    const sbPosts = returning.includes(sbSeat) ? this.bigBlind : this.smallBlind;
+    this.placeBet(sbSeat, sbPosts);
     this.placeBet(bbSeat, this.bigBlind);
+    const returningPosts = returning.filter(i => i !== sbSeat).map(i => {
+      const posted = Math.min(this.bigBlind, this.players[i].stack);
+      this.placeBet(i, this.bigBlind);
+      return [i, posted];
+    });
+    for (const i of seats.in) { this.players[i].owesBlind = false; this.players[i].postBlindNext = false; }
 
     // === HAND HISTORY: Log hand start ===
     const now = new Date();
@@ -439,8 +448,9 @@ class PokerGame {
     // Post blinds log
     const sbP = this.players[sbSeat];
     const bbP = this.players[bbSeat];
-    if (sbP) { this.emitLog(`${sbP.username}: posts small blind ${Math.min(this.smallBlind, sbP.stack + sbP.currentBet)}`, 'action'); sbP._hasBet = true; }
+    if (sbP) { this.emitLog(`${sbP.username}: posts ${sbPosts === this.bigBlind && this.bigBlind !== this.smallBlind ? 'big blind' : 'small blind'} ${Math.min(sbPosts, sbP.stack + sbP.currentBet)}${sbPosts !== this.smallBlind ? ' [returning]' : ''}`, 'action'); sbP._hasBet = true; }
     if (bbP) { this.emitLog(`${bbP.username}: posts big blind ${Math.min(this.bigBlind, bbP.stack + bbP.currentBet)}`, 'action'); bbP._hasBet = true; }
+    for (const [i, posted] of returningPosts) { this.emitLog(`${this.players[i].username}: posts big blind ${posted} [returning]`, 'action'); this.players[i]._hasBet = true; }
     this.emitLog(`*** HOLE CARDS ***`, 'phase');
     this.recordEvent('deal', { players: this.players.filter(p => p?.participatedThisHand).map(p => ({userId:p.userId,seat:p.seatIndex,cards:[...p.holeCards],startingStack:p.startingStack})) });
     // Emit per-player "Dealt to" lines (each player only sees their own cards)
@@ -1356,6 +1366,8 @@ class PokerGame {
           seatIndex: idx,
           sittingOut: p.sittingOut || false,
           sittingOutNextHand: p.sittingOutNextHand || false,
+          owesBlind: p.owesBlind || false,
+          postBlindNext: p.postBlindNext || false,
           timeBankPreflop: p.timeBankPreflop || 0,
           timeBankPostflop: p.timeBankPostflop || 0,
           // Only show hole cards if:
@@ -1677,10 +1689,67 @@ class PokerGame {
   }
 
   /**
+   * Decide who plays the next hand and where the button and blinds sit.
+   *
+   * A player who owes a blind (they sat out while the big blind passed their
+   * seat, or sat down at a running game) is dealt in only when
+   *   - they chose to post a big blind now (postBlindNext), or
+   *   - the big blind reaches their seat, which they then post as usual.
+   * Until then they stay seated and are skipped. With fewer than two other
+   * players there is nobody to be unfair to, so the debt is dropped.
+   */
+  seatHand() {
+    const ready = p => p && p.stack > 0 && !p.sittingOut;
+    const waiting = p => ready(p) && p.owesBlind && !p.postBlindNext;
+    // -1 until the table's first hand: with no blind yet posted, nobody has missed one.
+    const prevBb = Number.isInteger(this.histBbIdx) && this.histBbIdx >= 0 ? this.histBbIdx : null;
+    if (this.players.filter(p => ready(p) && !waiting(p)).length < 2 || prevBb === null) {
+      for (const p of this.players) if (ready(p)) { p.owesBlind = false; p.postBlindNext = false; }
+    }
+    const inSeats = new Set(this.players.filter(p => ready(p) && !waiting(p)).map(p => p.seatIndex));
+    const step = (from, dir) => {
+      for (let i = 1; i <= NUM_SEATS; i++) { const idx = (from + dir * i + NUM_SEATS * i) % NUM_SEATS; if (inSeats.has(idx)) return idx; }
+      return from;
+    };
+    let dealer = step(this.dealerSeat, 1);
+    let sb = inSeats.size === 2 ? dealer : step(dealer, 1);
+    let bb = step(sb, 1);
+    if (prevBb !== null) {
+      // The big blind is about to pass a waiting player: it stops at their seat
+      // instead. The small blind and button fall on the players just before them.
+      for (let i = (prevBb + 1) % NUM_SEATS; i !== bb; i = (i + 1) % NUM_SEATS) {
+        if (!waiting(this.players[i])) continue;
+        inSeats.add(i);
+        bb = i; sb = step(bb, -1); dealer = step(sb, -1);
+        break;
+      }
+      // Anyone seated but not playing whom the big blind now passes has missed it.
+      if (prevBb !== bb) for (let i = (prevBb + 1) % NUM_SEATS; i !== bb; i = (i + 1) % NUM_SEATS) {
+        const p = this.players[i];
+        if (p && !inSeats.has(i) && !p._pendingRemoval) p.owesBlind = true;
+      }
+    }
+    return { in: inSeats, dealer, sb, bb };
+  }
+
+  /**
+   * A player who owes a blind chooses: post a big blind and play the next
+   * hand (true), or wait for the big blind to reach their seat (false).
+   */
+  setPostBlind(userId, post) {
+    const player = this.players.find(p => p && p.userId === userId);
+    if (!player) return { success: false, error: 'Player not found' };
+    if (!player.owesBlind) return { success: false, error: 'You do not owe a blind' };
+    player.postBlindNext = !!post;
+    this.logPlayerStatus(player, post ? 'will post the big blind to play the next hand' : 'waits for the big blind');
+    return { success: true, postBlindNext: player.postBlindNext };
+  }
+
+  /**
    * Allow player to sit back in.
-   * Standard poker rule: player is marked as "waiting for BB" and will
-   * rejoin when the big blind reaches their seat. For simplicity in this
-   * play-money game, we let them back in immediately for the next hand.
+   * If the big blind passed their seat while they sat out, they owe a blind:
+   * they are dealt in when the big blind reaches them, or sooner if they
+   * choose to post one (setPostBlind). See seatHand().
    */
   sitBackIn(userId) {
     const player = this.players.find(p => p && p.userId === userId);
@@ -1701,7 +1770,8 @@ class PokerGame {
       this.sitOutKickTimers.delete(userId);
     }
 
-    console.log(`[PokerGame ${this.tableId}] ${player.username} sat back in — will play next hand`);
+    player.postBlindNext = false;
+    console.log(`[PokerGame ${this.tableId}] ${player.username} sat back in${player.owesBlind ? ' — owes a blind' : ' — will play next hand'}`);
 
     // If no hand is in progress and enough players, schedule a new hand
     const activePlayers = this.players.filter(p => p !== null && p.stack > 0 && !p.sittingOut);
@@ -1715,7 +1785,7 @@ class PokerGame {
       }, 2000);
     }
 
-    return { success: true };
+    return { success: true, owesBlind: !!player.owesBlind };
   }
 
   /**
@@ -1749,6 +1819,39 @@ class PokerGame {
     this.startSitOutKickTimer(userId);
     console.log(`[PokerGame ${this.tableId}] ${player.username} sat out (voluntary)`);
     return { success: true };
+  }
+
+  /**
+   * Put paid-for chips in front of a seated player whose stack is empty (a
+   * real-money player buying back in after busting). The caller has debited
+   * the account in the same transaction. Never during a hand they are in,
+   * and never on top of chips they still hold.
+   */
+  addChips(userId, amount) {
+    const player = this.players.find(p => p && p.userId === userId);
+    if (!player) return { success: false, error: 'Player not found' };
+    if (!Number.isSafeInteger(amount) || amount <= 0) return { success: false, error: 'Invalid amount' };
+    if (player.stack > 0) return { success: false, error: 'You still have chips at this table' };
+    if (player._pendingRemoval || (this.handInProgress && player.participatedThisHand)) return { success: false, error: 'Wait for the hand to end before buying back in' };
+    player.stack = amount;
+    player.busted = false;
+    player.sittingOut = false;
+    player.sittingOutNextHand = false;
+    player.sitOutTime = null;
+    this.logPlayerStatus(player, `adds ${amount} chips (stack ${amount})`);
+    if (this.sitOutKickTimers.has(userId)) {
+      clearTimeout(this.sitOutKickTimers.get(userId));
+      this.sitOutKickTimers.delete(userId);
+    }
+    const ready = this.players.filter(p => p !== null && p.stack > 0 && !p.sittingOut);
+    if (ready.length >= 2 && !this.handInProgress && !this.handStartTimeout) {
+      this.handStartTimeout = setTimeout(() => {
+        this.handStartTimeout = null;
+        this.startNewHand();
+        if (this.onStateChange) this.onStateChange();
+      }, 2000);
+    }
+    return { success: true, stack: player.stack };
   }
 
   /**
@@ -1856,6 +1959,8 @@ class PokerGame {
           timeBankPostflop: p.timeBankPostflop,
           handsDealtCount: p.handsDealtCount,
           sittingOutNextHand: p.sittingOutNextHand,
+          owesBlind: p.owesBlind || false,
+          postBlindNext: p.postBlindNext || false,
           busted: p.busted || false
         };
       }),
@@ -1934,6 +2039,8 @@ class PokerGame {
         timeBankPostflop: p.timeBankPostflop ?? DEFAULT_TIME_BANK_MS,
         handsDealtCount: p.handsDealtCount || 0,
         sittingOutNextHand: p.sittingOutNextHand || false,
+        owesBlind: p.owesBlind || false,
+        postBlindNext: p.postBlindNext || false,
         busted: p.busted || false
       };
     });

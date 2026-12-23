@@ -630,7 +630,7 @@ test('the operator report adds up', async () => {
 
 // ------------------------------------------------------- cancelling a withdrawal
 
-test('an uncollected withdrawal can be cancelled: the note stops working and the amount returns', async () => {
+test('an uncollected withdrawal can be cancelled: the note stops working and the amount returns, less the mint\'s two fees', async () => {
   const ctx = setup();
   await fund(ctx, 'alice', 80000);
   const requestId = rid();
@@ -638,7 +638,10 @@ test('an uncollected withdrawal can be cancelled: the note stops working and the
   const houseBefore = ctx.mint.house;
   const result = await ctx.ecash.cancelWithdrawal({ userId: 'alice', requestId });
   assert.deepEqual([result.status, result.amountGrains, result.note], ['cancelled', 30000, null]);
-  assert.equal(balance('alice'), 80000, 'the full amount is back');
+  // The player pays what the round trip cost at the mint: 1 to make the note, 1 to take it back.
+  assert.deepEqual([result.cancelFeeGrains, result.refundedGrains], [2, 29998]);
+  assert.equal(balance('alice'), 79998, 'the amount is back, less the mint\'s fees');
+  assert.equal(noteRow(requestId).cancel_fee_charged, 2);
   assert.equal(ledgerOf(requestId).status, 'refunded');
   assert.deepEqual([noteRow(requestId).state, noteRow(requestId).last_error, noteRow(requestId).note_enc], ['FAILED', 'cancelled', null]);
   assert.equal(ctx.mint.house, houseBefore + 29999, 'the house took the note back (30,000), less the mint fee');
@@ -646,12 +649,13 @@ test('an uncollected withdrawal can be cancelled: the note stops working and the
   await assert.rejects(ctx.ecash.requestDeposit({ userId: 'bob', token: note, requestId: rid() }), /cancelled/, 'the cancelled note is worthless');
   await assert.rejects(ctx.ecash.requestDeposit({ userId: 'alice', token: note, requestId: rid() }), /cancelled/, 'to its owner as well');
   await assert.rejects(ctx.ecash.previewDeposit({ token: note }), /cancelled/);
-  assert.equal(balance('alice'), 80000);
+  assert.equal(balance('alice'), 79998);
   assert.equal(balance('bob'), 0);
   const status = await ctx.pass();
   assert.equal(status.ok, true);
-  assert.equal(status.owedGrains, 80000);
-  assert.equal(ctx.base.booksReport().differenceSats, 0);
+  assert.equal(status.owedGrains, 79998);
+  assert.equal(ctx.base.booksReport().differenceSats, 0, 'the fees she paid are revenue, so the books still balance');
+  assert.deepEqual(db.accountHistoryMismatches(), []);
   assert.equal(noteRow(requestId).state, 'FAILED', 'a cancelled note is never counted as collected');
   const r = ctx.ecash.report();
   assert.deepEqual([r.cancelledWithdrawals.count, r.cancelledWithdrawals.grains, r.withdrawals.count, r.uncollected.count], [1, 30000, 0, 0]);
@@ -671,7 +675,7 @@ test('cancelling twice, or cancelling someone else\'s withdrawal, credits nothin
   await ctx.ecash.cancelWithdrawal({ userId: 'alice', requestId });
   const again = await ctx.ecash.cancelWithdrawal({ userId: 'alice', requestId });
   assert.equal(again.status, 'cancelled');
-  assert.equal(balance('alice'), 80000);
+  assert.equal(balance('alice'), 79998, 'the fees are charged once');
   assert.equal(ctx.refunds.length, 0, 'a cancel is not announced as a failed payment');
 });
 
@@ -706,10 +710,10 @@ test('a lost reply while cancelling: never marked collected, refunded once by th
   await ctx.pass(); // the note shows as spent at the mint, but it was the house that spent it
   assert.deepEqual([noteRow(requestId).state, noteRow(requestId).last_error], ['FAILED', 'cancelled']);
   assert.equal(ledgerOf(requestId).status, 'refunded');
-  assert.equal(balance('alice'), 80000);
+  assert.equal(balance('alice'), 79998);
   assert.equal(ctx.mint.house, houseBefore + 29999, 'taken back once, less the mint fee');
   await ctx.pass();
-  assert.equal(balance('alice'), 80000);
+  assert.equal(balance('alice'), 79998);
   assert.equal(ctx.refunds.length, 0, 'a cancel is not announced as a failed payment');
   assert.equal(ctx.base.booksReport().differenceSats, 0);
 });
@@ -725,8 +729,26 @@ test('mint down while cancelling: the withdrawal stays as it was until the mint 
   assert.equal(balance('alice'), 50000);
   ctx.mint.down = false;
   await ctx.pass();
-  assert.equal(balance('alice'), 80000);
+  assert.equal(balance('alice'), 79998);
   assert.equal(noteRow(requestId).last_error, 'cancelled');
+});
+
+test('withdrawing and cancelling over and over costs the player, never the house', async () => {
+  const ctx = setup();
+  await fund(ctx, 'alice', 80000);
+  await ctx.pass();
+  const spare = () => ctx.mint.house - balance('alice');
+  const before = spare();
+  for (let i = 0; i < 20; i++) {
+    const requestId = rid();
+    await ctx.ecash.requestWithdrawal({ userId: 'alice', amount: 30000, requestId });
+    await ctx.ecash.cancelWithdrawal({ userId: 'alice', requestId });
+  }
+  assert.equal(balance('alice'), 80000 - 40, 'two grains a round, paid by the player');
+  assert.equal(spare(), before, 'the house is exactly where it started');
+  const status = await ctx.pass();
+  assert.equal(status.ok, true);
+  assert.equal(ctx.base.booksReport().differenceSats, 0);
 });
 
 test('the wallet view carries the mint\'s swap fee once the house wallet has been read', async () => {

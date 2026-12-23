@@ -6,6 +6,12 @@
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '.env') });
 
+// The admin token can pause the site and withdraw the house's spare money: a
+// short one can be guessed. (deploy-app.sh generates 64 hex characters.)
+if (process.env.ADMIN_TOKEN && process.env.ADMIN_TOKEN.length < 16) {
+  console.error('FATAL: ADMIN_TOKEN is too short. Use at least 16 characters; `openssl rand -hex 32` makes a good one.');
+  process.exit(1);
+}
 if (!process.env.ADMIN_TOKEN) {
   console.error('FATAL: ADMIN_TOKEN environment variable is not set. Refusing to start with insecure admin access. Set ADMIN_TOKEN in your .env file.');
   process.exit(1);
@@ -247,6 +253,7 @@ module.exports = {
       && !!this.TABLE_CONFIGS[tableId].realMoney && this.tableCurrency(tableId) === this.MONEY_CURRENCY;
   },
   PORT: process.env.PORT || 3001,
+  HOST: process.env.HOST || '127.0.0.1',
   CORS_ORIGIN: process.env.CORS_ORIGIN || '*',
   ADMIN_TOKEN: process.env.ADMIN_TOKEN,
   NOSTR_SERVER_NSEC: process.env.NOSTR_SERVER_NSEC || null,

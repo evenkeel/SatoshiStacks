@@ -857,7 +857,7 @@ function createScruplePayments(deps) {
   function booksReport() {
     const received = db.sumDepositsReceived();
     const paidOut = db.sumSucceededWithdrawals();
-    const revenue = db.sumIdentifierRevenue() + db.sumRake();
+    const revenue = db.sumIdentifierRevenue() + db.sumRake() + (db.sumEcashCancelFees?.() || 0);
     const expectedOwed = received - paidOut - revenue;
     const owed = totalOwed();
     const accounts = db.accountHistoryMismatches();

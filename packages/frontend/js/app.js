@@ -545,7 +545,7 @@ const profileEditor = window.StacksProfile.createEditor({
   getSigner: () => localProfileSigner || (localStorage.getItem('ss_authMethod') === 'nip07' ? window.nostr : nip46Signer),
   focus: focusDialog,
   restore: restoreDialogFocus,
-  onFund: amount => showAccountDeposit(amount),
+  onFund: amount => { depositTab = 'ecash'; showAccountDeposit(amount); },
   onSave(profile, availableSats) {
     availableCashoutSats = Number(availableSats || 0);
     myNostrName = profile.display_name || profile.name || null;
@@ -1285,10 +1285,10 @@ function setupCommonSocketHandlers() {
     walletRequestPending = false;
     showBuyinInvoice(invoice);
   });
-  socket.on('account-buyin-confirmed', () => {
+  socket.on('account-buyin-confirmed', ({ added } = {}) => {
     closeWalletModal();
     requestWalletState();
-    showToast('Buy-in transferred from your account.', 'info');
+    showToast(added === false ? 'You are already seated with chips at this table.' : 'Buy-in transferred from your account.', 'info');
   });
   socket.on('account-table-cashout', ({ tableId, amountSats }) => {
     if (tableId !== myTableId) return;
@@ -1381,8 +1381,8 @@ function setupCommonSocketHandlers() {
     requestWalletState();
     if (result.status === 'ready' && result.note) { showEcashNote(result); return; }
     if (result.status === 'failed') showToast('The withdrawal could not be made. The amount is back in your account.');
-    else if (result.status === 'waiting') showToast('The site is short of ecash right now, so your note is waiting. It is listed under Ecash withdrawals in your account, where you can cancel it.', 'info');
-    else showToast('Your ecash note is being prepared. It will appear under Ecash withdrawals in your account shortly.', 'info');
+    else if (result.status === 'waiting') showToast('The site is short of ecash right now, so your note is waiting. It is listed in your account under Notes not collected yet, where you can cancel it.', 'info');
+    else showToast('Your ecash note is being prepared. It will appear in your account under Notes not collected yet shortly.', 'info');
     if (ecashCashoutWaiting()) backToAccountFromEcashCashout();
   });
   socket.on('ecash-cashout-error', ({ requestId, message } = {}) => {
@@ -1394,7 +1394,7 @@ function setupCommonSocketHandlers() {
     if (!result || result.requestId !== ecashCancel) return;
     ecashCancel = null;
     walletStateRequestedAt = 0;
-    if (result.status === 'cancelled') showToast(`Withdrawal cancelled. ${fmtAccount(result.amountGrains)} is back in your balance.`, 'info');
+    if (result.status === 'cancelled') showToast(`Withdrawal cancelled. ${fmtAccount(result.refundedGrains ?? result.amountGrains)} is back in your balance${result.cancelFeeGrains ? ` (${fmtAccount(result.cancelFeeGrains)} went to the mint's fees)` : ''}.`, 'info');
     else showToast('Your withdrawal is being cancelled. Your balance will update shortly.', 'info');
     if (walletView === 'ecash-cancel-pending') backToAccountFromEcashCashout(); else requestWalletState();
   });
@@ -2143,6 +2143,7 @@ function renderControls() {
     status.textContent = !myPlayer ? 'Choose an open seat to play' :
       myPlayer.busted ? 'Stack empty · add chips from your seat' :
       myPlayer.sittingOut ? 'Sitting out · return from the menu' :
+      myPlayer.owesBlind && !(gameState.handInProgress && !myPlayer.folded) ? (myPlayer.postBlindNext ? 'Posting the big blind next hand' : 'Waiting for the big blind · or post it to play now') :
       !gameState.handInProgress ? 'Waiting for the next hand' :
       myPlayer.folded ? 'You folded · next hand coming up' :
       myPlayer.allIn ? 'You’re all in' : gameState.yourTurn ? 'Your turn' :
@@ -2749,11 +2750,20 @@ function initChat() {
   const setReading = on => {
     clearTimeout(intent);
     intent = setTimeout(() => {
-      if (!on && box.contains(document.activeElement)) return;
+      // Stay open while the reader is typing, or has chat text selected to copy.
+      if (!on && (box.contains(document.activeElement) || selectingChat())) return;
       box.classList.toggle('reading', on);
       if (!on) log.scrollTop = log.scrollHeight;
     }, on ? 160 : 260);
   };
+  const selectingChat = () => {
+    const selection = window.getSelection?.();
+    return !!selection && !selection.isCollapsed && !!log && log.contains(selection.anchorNode);
+  };
+  // Once the selection is dropped (a click elsewhere), the log folds away again.
+  document.addEventListener('selectionchange', () => {
+    if (box?.classList.contains('reading') && !selectingChat() && !box.matches(':hover') && !box.contains(document.activeElement)) setReading(false);
+  });
   box?.addEventListener('pointerenter', () => setReading(true));
   box?.addEventListener('pointerleave', () => setReading(false));
   box?.addEventListener('focusin', () => setReading(true));
@@ -3057,7 +3067,18 @@ function requestRealMoneyBuyin() {
     `<div class="wallet-slider-ends"><span>${fmt(min)}</span><span>${fmt(max)}</span></div>` +
     `<button class="wallet-btn" data-action="generate-buyin-invoice">Buy in from account</button><button class="wallet-btn secondary" data-action="account-deposit">Deposit ${moneyName}</button>`;
   showWalletModal('Buy in', body);
-  fetchWalletState().then(state => { const label=$('buyinAccountBalance'); if (label) label.textContent=`Available in your account: ${fmt(state.availableSats)}`; }).catch(error=>showToast(error.message));
+  fetchWalletState().then(state => {
+    const label=$('buyinAccountBalance'); if (label) label.textContent=`Available in your account: ${fmt(state.availableSats)}`;
+    // No ratholing: a return within two hours brings back at least the stack that left.
+    const owed = Number(state.buyBackMinSats) || 0, range = $('rmBuyinSlider');
+    if (owed > min && range) {
+      range.min = owed; range.max = Math.max(max, owed); range.value = Math.max(owed, Math.min(Number(range.value), Number(range.max)));
+      if ($('rmBuyinAmt')) $('rmBuyinAmt').textContent = fmt(Number(range.value));
+      const ends = document.querySelector('.wallet-slider-ends'); if (ends) ends.innerHTML = `<span>${fmt(owed)}</span><span>${fmt(Number(range.max))}</span>`;
+      const until = new Date(state.buyBackUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      if (label) label.textContent += ` You left this table with ${fmt(owed)}: until ${until}, buy back in with at least that much.`;
+    }
+  }).catch(error=>showToast(error.message));
   const slider = document.getElementById('rmBuyinSlider');
   const amt = document.getElementById('rmBuyinAmt');
   if (slider && amt) slider.addEventListener('input', () => { amt.textContent = fmt(Number(slider.value)); });
@@ -3212,7 +3233,7 @@ function cancelEcashNote(requestId) {
   ecashCancel = requestId;
   ecashShownNote = null;
   walletView = 'ecash-cancel-pending';
-  showWalletModal('Cancelling withdrawal', `<p class="wallet-amount">Returning to your balance<br><b class="wallet-balance">${fmtAccount(note.amountGrains)}</b></p><p class="wallet-status wallet-working" id="ecashWaitStatus" role="status" aria-live="polite">Cancelling your withdrawal. This takes a few seconds…</p><p class="wallet-status wallet-custody">The note stops working once this is done. If a wallet has already collected it, the withdrawal stays as it is.</p>`);
+  showWalletModal('Cancelling withdrawal', `<p class="wallet-amount">Returning to your balance<br><b class="wallet-balance">${fmtAccount(note.amountGrains)}</b></p><p class="wallet-status wallet-working" id="ecashWaitStatus" role="status" aria-live="polite">Cancelling your withdrawal. This takes a few seconds…</p><p class="wallet-status wallet-custody">The note stops working for anyone who has it, and the mint's fees come out of what returns. If a wallet has already collected it, the withdrawal stays as it is.</p>`);
   socket.emit('ecash-cashout-cancel', { tableId: myTableId, sessionToken: mySessionToken, requestId });
   startEcashWait(requestId, 'Cancelling your withdrawal. This takes a few seconds…', () => {
     if (ecashCancel !== requestId) return;
@@ -3238,7 +3259,7 @@ async function confirmEcashCashout() {
   // drops with nothing else on screen looks like lost money. This view is its
   // own, so a balance update does not redraw the account over it.
   walletView = 'ecash-cashout-pending';
-  showWalletModal('Withdrawing ecash', `<p class="wallet-amount">Withdrawing<br><b class="wallet-balance">${fmtAccount(amount)}</b></p><p class="wallet-status wallet-working" id="ecashWaitStatus" role="status" aria-live="polite">Preparing your ecash. This takes a few seconds…</p><p class="wallet-status wallet-custody">This amount has left your balance and is being turned into ecash for your wallet. It will appear here as soon as it is ready. If you close this window, you will find it under Ecash withdrawals in your account.</p>`);
+  showWalletModal('Withdrawing ecash', `<p class="wallet-amount">Withdrawing<br><b class="wallet-balance">${fmtAccount(amount)}</b></p><p class="wallet-status wallet-working" id="ecashWaitStatus" role="status" aria-live="polite">Preparing your ecash. This takes a few seconds…</p><p class="wallet-status wallet-custody">This amount has left your balance and is being turned into ecash for your wallet. It will appear here as soon as it is ready. If you close this window, you will find it in your account under Notes not collected yet.</p>`);
   try {
     const funds = await fetchWalletState();
     if (funds.error) throw new Error(funds.error);
@@ -3256,7 +3277,7 @@ async function confirmEcashCashout() {
     // withdrawal finishes on the server either way and the note waits there.
     startEcashWait(requestId, 'Preparing your ecash. This takes a few seconds…', () => {
       if (!ecashCashoutWaiting() || ecashWithdrawal?.requestId !== requestId) return;
-      showToast('Your ecash is still being prepared. It will appear under Ecash withdrawals in your account; nothing is lost.', 'info');
+      showToast('Your ecash is still being prepared. It will appear in your account under Notes not collected yet; nothing is lost.', 'info');
       backToAccountFromEcashCashout();
     });
   } catch (error) {
@@ -3417,8 +3438,11 @@ function renderCashoutState(state) {
   const scrupleAddress = $('scrupleAddress')?.value;
   const ecashAmount = $('ecashWithdrawalAmount')?.value;
   const typing = document.activeElement?.id;
+  // A background refresh must not fold away the section the player has open.
+  const unfolded = [...($('walletModal')?.querySelectorAll('details[id][open]') || [])].map(el => el.id);
   walletView = 'cashout';
   showWalletModal(`Your ${SITE_NAME_HTML} account`, window.StacksWalletUI.cashoutHTML(state, { withdrawTab }));
+  for (const id of unfolded) if ($(id)) $(id).open = true;
   if (withdrawalAmount && $('withdrawalAmount')) $('withdrawalAmount').value=withdrawalAmount;
   if (scrupleAddress && $('scrupleAddress')) $('scrupleAddress').value=scrupleAddress;
   if (ecashAmount && $('ecashWithdrawalAmount')) $('ecashWithdrawalAmount').value=ecashAmount;
@@ -3591,6 +3615,19 @@ function centerWalletModalOverTable() {
 window.addEventListener('resize', centerWalletModalOverTable);
 window.addEventListener('table-layout-change', centerWalletModalOverTable);
 
+// A click on the dimmed area around the account or profile dialog closes it and
+// returns to the table. The press must start there too: dragging out of the
+// dialog while selecting text (a note, an address) must not close it.
+let backdropPress = null;
+document.addEventListener('pointerdown', e => { backdropPress = e.target; }, true);
+document.addEventListener('click', e => {
+  const pressed = backdropPress;
+  backdropPress = null;
+  if (e.target !== pressed) return;
+  if (e.target.id === 'walletModal') closeWalletModal();
+  else if (e.target.id === 'profileOverlay') profileEditor.close();
+});
+
 function closeWalletModal() {
   stopEcashScan();
   ecashShownNote = null;
@@ -3622,6 +3659,16 @@ function updateTableActions() {
   // Seated → show bar (Stand Up is always available)
   bar.classList.add('visible');
   standUpBtn.style.display = 'block';
+
+  // A player who owes a blind (they sat out past it, or just sat down at a
+  // running game) waits for the big blind, or posts one to be dealt in sooner.
+  const postBtn = $('postBlindBtn');
+  if (postBtn) {
+    const owes = !!myPlayer.owesBlind && !myPlayer.sittingOut && !myPlayer.busted;
+    postBtn.style.display = owes ? 'block' : 'none';
+    postBtn.textContent = myPlayer.postBlindNext ? 'Wait for the big blind instead' : `Post big blind (${fmt(gameState.bigBlind)}) & play now`;
+    postBtn.dataset.post = myPlayer.postBlindNext ? '0' : '1';
+  }
 
   // Sit Out button: only when actively playing (not sitting out, not busted)
   if (myPlayer.sittingOut || myPlayer.busted) {
@@ -3696,12 +3743,14 @@ document.addEventListener('click', (e) => {
 function showRebuyDialog() {
   if (!gameState || !socket) return;
   // Real-money: you can't top up for free — cash out and buy back in instead.
+  const myPlayer = gameState.players?.find(p => p && p.userId === myUserId);
+  if (!myPlayer) return;
   if (isRealMoneyTable()) {
+    // An empty stack is refilled from the account, into the same seat.
+    if (myPlayer.stack <= 0) { requestRealMoneyBuyin(); return; }
     showToast('Cash out and buy back in to change your stack');
     return;
   }
-  const myPlayer = gameState.players?.find(p => p && p.userId === myUserId);
-  if (!myPlayer) return;
 
   if (myPlayer.stack >= 10000) {
     showToast('Stack is already at 10,000');
@@ -3936,6 +3985,7 @@ document.addEventListener('click', (e) => {
     case 'close-table-options': $('tableOptions').close(); break;
     case 'table-hand-history': openTableHistory(); break;
     case 'sit-back-in': handleSitBackIn(); break;
+    case 'post-blind': if (socket) socket.emit('post-blind', { tableId: myTableId, post: actionEl.dataset.post !== '0' }); break;
     case 'sit-out': handleSitOut(); break;
     case 'stand-up': handleStandUp(); break;
     case 'sign-out': if ($('tableOptions')?.open) $('tableOptions').close(); nostrLogout(); showToast('Signed out. Any funds remain recoverable with the same Nostr identity.', 'info'); break;

@@ -10,7 +10,7 @@ const db = require('../database');
 const PokerGame = require('../poker-game');
 const { createPayments } = require('./payments');
 
-beforeEach(() => { db.db.exec('DELETE FROM ledger_entries; DELETE FROM wallet_credits; DELETE FROM hand_snapshots;'); });
+beforeEach(() => { db.db.exec('DELETE FROM ledger_entries; DELETE FROM wallet_credits; DELETE FROM hand_snapshots; DELETE FROM table_departures;'); });
 
 // ---- mock LND ------------------------------------------------------------
 // Withdrawal invoices are encoded as "mock:<amount>:<hash>[:<dest>]" so the mock

@@ -8,6 +8,7 @@
 // `currency` says which, and `tableCurrency` says what the table plays in. A
 // table in another currency is a play-money table.
 const { npubEncode } = require('nostr-tools/nip19');
+const { buyBack } = require('./table-transfers');
 
 // Who the server takes this session to be, in the terms a player knows: their
 // Nostr name and npub. Shown wherever money is about to move, so nobody
@@ -43,6 +44,9 @@ function accountState({ db, config, games, payments, accountPayments = payments,
     tableStackSats: stack?.stack || 0, seated: !!stack,
     canReturnStack: !!stack && !!game.canCashOut(userId).ok,
     canBuyIn: realMoney && !!payments && !payments.breakerState().tripped && !watchOnly,
+    // No ratholing: what a return to this table must bring back, and until when.
+    buyBackMinSats: realMoney && !stack ? buyBack({ db, config, userId, tableId }).minSats : 0,
+    buyBackUntil: realMoney && !stack ? buyBack({ db, config, userId, tableId }).until : 0,
     depositsEnabled, withdrawalsEnabled,
     transfers: db.getAccountHistory(userId),
     account: accountIdentity(db, userId),

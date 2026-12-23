@@ -212,3 +212,63 @@ test('a player still has their own action limit, and it does not spill onto othe
     assert.deepEqual(sActor.errors, []);
   } finally { await r.close(); }
 });
+
+// ---- December 23 security review ----
+
+test('a table id that is not one of the tables, as a plain string, is refused and creates no game', async () => {
+  const r = await rig(); try {
+    const s = await r.client();
+    for (const tableId of [['station100'], { toString: 'x' }, 'constructor', '__proto__', 'nope', 7]) {
+      const refused = r.once(s, 'error');
+      s.emit('observe-table', { tableId });
+      assert.match((await refused).message, /Invalid table/);
+    }
+    assert.equal(r.games.size, 0, 'no phantom games');
+    assert.equal(r.observerSockets.size, 0);
+    const u = r.user('mallory');
+    const refused = r.once(s, 'error');
+    s.emit('join-table', { tableId: ['station100'], sessionToken: u.token, buyIn: 10000 });
+    assert.match((await refused).message, /Invalid table/);
+    assert.equal(r.games.size, 0);
+  } finally { await r.close(); }
+});
+
+test('an anonymous connection can watch, but cannot chat or hold a place in line', async () => {
+  const r = await rig(); try {
+    const anon = await r.client(), signed = await r.client(), u = r.user('carol');
+    anon.emit('observe-table', { tableId: T }); await r.once(anon, 'observer-joined');
+    signed.emit('observe-table', { tableId: T, sessionToken: u.token }); await r.once(signed, 'observer-joined');
+    let heard = 0; signed.on('chat-message', () => heard++);
+    let refused = r.once(anon, 'error');
+    anon.emit('chat-message', { text: 'buy my coin' });
+    assert.match((await refused).message, /Sign in to chat/);
+    refused = r.once(anon, 'error');
+    anon.emit('join-waitlist', { tableId: T });
+    assert.match((await refused).message, /Sign in to join the waitlist/);
+    const said = r.once(signed, 'chat-message');
+    signed.emit('chat-message', { text: 'hello' });
+    assert.equal((await said).text, 'hello');
+    assert.equal(heard, 1, 'only the signed-in message was delivered');
+  } finally { await r.close(); }
+});
+
+test('a flood of events from one connection is dropped, then the connection is', async () => {
+  const r = await rig(); try {
+    const flood = await r.client(), calm = await r.client(), u = r.user('dave');
+    calm.emit('observe-table', { tableId: T, sessionToken: u.token }); await r.once(calm, 'observer-joined');
+    flood.emit('observe-table', { tableId: T }); await r.once(flood, 'observer-joined');
+    const states = () => flood.states;
+    const before = states();
+    const gone = r.once(flood, 'disconnect', 4000);
+    for (let i = 0; i < 400; i++) flood.emit('observe-table', { tableId: T });
+    await gone;
+    assert.ok(states() - before <= 45, `at most the allowance was served (${states() - before})`);
+    assert.equal(flood.errors.filter(m => /Too many requests/.test(m)).length, 1, 'told once, not four hundred times');
+    // Someone else's connection is untouched, and chat has its own small allowance.
+    let heard = 0; calm.on('chat-message', () => heard++);
+    for (let i = 0; i < 12; i++) calm.emit('chat-message', { text: 'm' + i });
+    await sleep(150);
+    assert.equal(heard, 5);
+    assert.equal(calm.connected, true);
+  } finally { await r.close(); }
+});
