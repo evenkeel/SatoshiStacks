@@ -107,6 +107,26 @@ after this release.
   The previous release credits deposits in full again; deposits made on this
   release keep the amount they were credited.
 
+## The go-live script no longer needs the node, 20:55 UTC
+
+`/root/scruple-go-live.sh` was replaced (the old one is kept as
+`scruple-go-live.sh.before-node-retirement`); `deployment/scruple-go-live.sh` is
+the same file. It no longer checks the Scruple node, the hot wallet or the
+signing helper, requires the house ecash wallet instead of treating it as
+optional, refuses a release that still expects the on-chain rail, and takes
+the node's settings and the hot wallet's passphrase out of the next release's
+`.env`. `CHECK_ONLY=1` runs the checks and changes nothing.
+
+Checked on the server: `CHECK_ONLY=1 /root/scruple-go-live.sh e558bcd` passed
+and changed nothing (same release, no new backup, site healthy); the older
+`6bf47c9` was refused. Not checked: a real switch with the new script (the next
+release will be the first), and the script with the node actually stopped; it
+no longer contains any reference to the node.
+
+The node was **not** stopped or removed: it still runs. See the runbook,
+"Retiring the node", for the command and for what to keep (the hot wallet file
+and its passphrase, which control the owner's grains still on-chain).
+
 ## Rollback of the twenty-first release
 
 `pm2 delete satoshistacks && pm2 start /var/backups/satoshistacks/release-20261223T165515Z/rollback.config.json && pm2 save`
