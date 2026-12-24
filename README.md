@@ -20,6 +20,10 @@ The live site runs with `SCRUPLE_ENABLED=true`:
   There are no on-chain deposits or withdrawals.
 - The house takes a rake of 2.5% of each pot that sees a flop, at most 20,000
   grains a hand. A hand dealt to only two players (heads-up) is not raked. Nothing is taken from a hand that ends before the flop.
+- A seated player can add chips from the account up to the table maximum: at
+  once between hands, or when the hand they are in ends. When a player loses
+  everything, the next deal waits up to 30 seconds for them to buy back in, so
+  they do not miss a hand; it goes ahead as soon as they have, or have left.
 - The page is served with the old name crossed out ("~~Satoshi~~ Scruple Stacks").
 - `/admin` (admin token) shows the wallet against what players are owed, the
   books, rake income, every account, and each deposit and withdrawal. It also

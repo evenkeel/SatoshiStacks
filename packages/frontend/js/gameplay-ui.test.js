@@ -169,3 +169,15 @@ test('topping up offers totals above the current stack, up to the table maximum'
   assert.equal(context.topUpRange(1200000, 200000, 1000000, 1000), null, 'or above it');
   assert.equal(context.topUpRange(0, 200000, 1000000, 1000), null, 'an empty stack buys back in instead');
 });
+test('a rebuy pause is announced once: to the busted player as theirs, to the others by name', () => {
+  const context = { truncName: name => name };
+  vm.createContext(context);
+  vm.runInContext(section('function rebuyPauseNotice(', 'function noticeRebuyPause()'), context);
+  const notice = (...args) => { const n = context.rebuyPauseNotice(...args); return n && JSON.parse(JSON.stringify(n)); };
+  const players = [{ userId: 'me', username: 'Me', busted: true }, { userId: 'x', nostrName: 'Xan', stack: 9000 }, null];
+  assert.equal(notice({ rebuyPauseUntil: null, players }, 'me', 0), null);
+  assert.deepEqual(notice({ rebuyPauseUntil: 5000, players }, 'me', 0), { until: 5000, mine: true });
+  assert.deepEqual(notice({ rebuyPauseUntil: 5000, players }, 'x', 0), { until: 5000, mine: false, names: 'Me' });
+  assert.equal(notice({ rebuyPauseUntil: 5000, players }, 'x', 5000), null, 'not again for the same pause');
+  assert.equal(notice({ rebuyPauseUntil: 5000, players: [players[1]] }, 'x', 0), null);
+});
