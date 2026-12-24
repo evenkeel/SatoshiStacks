@@ -1286,6 +1286,15 @@ function setupCommonSocketHandlers() {
     requestWalletState();
     showToast(added === false ? 'You are already seated with chips at this table.' : 'Buy-in transferred from your account.', 'info');
   });
+  // Chips added to a stack in play: now, or once the hand being played is over.
+  socket.on('account-topup-result', ({ status, amountSats, targetStack, error } = {}) => {
+    if (walletView === 'top-up' && status !== 'failed') closeWalletModal();
+    requestWalletState();
+    if (status === 'added') showToast(`${fmt(amountSats)} added to your stack from your account.`, 'info');
+    else if (status === 'pending') showToast(`You are in a hand: your stack will be topped up to ${fmt(targetStack)} when it ends.`, 'info');
+    else if (status === 'none') showToast('No chips were added: your stack is already at that amount.', 'info');
+    else showToast(error || 'The chips could not be added.');
+  });
   socket.on('account-table-cashout', ({ tableId, amountSats }) => {
     if (tableId !== myTableId) return;
     mySeat = null;
@@ -1400,7 +1409,7 @@ function setupCommonSocketHandlers() {
   socket.on('ecash-update', status => {
     walletStateRequestedAt = 0;
     requestWalletState();
-    if (status?.status === 'collected') showToast('Your wallet has collected the ecash note.', 'info');
+    if (status?.status === 'collected') showToast('Your note has been cashed.', 'info');
   });
 
   socket.on('action-timer-start', ({ playerIndex, timeoutMs, timeBankMs, isPreflop }) => {
@@ -1522,12 +1531,26 @@ function setupCommonSocketHandlers() {
 }
 
 // A waiting table should communicate its state without covering a live board.
+// With two players ready the next hand deals itself within a few seconds (a hand
+// that ended before the flop leaves the felt just as empty as a waiting table),
+// so the notice holds back for that pause and shows only if the deal is late.
+const NEXT_HAND_GRACE_MS = 6000;
+const nextHandWait = { since: 0, timer: null };
+function waitingNoticeDue(waitingForDeal, now) {
+  if (!waitingForDeal) { nextHandWait.since = 0; return true; }
+  if (!nextHandWait.since) nextHandWait.since = now;
+  return now - nextHandWait.since >= NEXT_HAND_GRACE_MS;
+}
 function updateWaitingState() {
   const waiting = $('tableWaiting');
   if (!waiting || !gameState) return;
   const players = (gameState.players || []).filter(Boolean);
   const ready = players.filter(player => player.stack > 0 && !player.sittingOut && !player.busted);
-  const show = !gameState.handInProgress && !(gameState.communityCards || []).length;
+  const empty = !gameState.handInProgress && !(gameState.communityCards || []).length;
+  clearTimeout(nextHandWait.timer);
+  const due = waitingNoticeDue(empty && ready.length >= 2, Date.now());
+  if (empty && !due) nextHandWait.timer = setTimeout(updateWaitingState, NEXT_HAND_GRACE_MS - (Date.now() - nextHandWait.since) + 20);
+  const show = empty && due;
   waiting.hidden = !show;
   $('pokerTable')?.classList.toggle('is-waiting', show);
   const count = $('seatCount');
@@ -1939,6 +1962,8 @@ function updateNameplates() {
       cardsEl.innerHTML = cardsHTML;
       cardsEl.dataset.cardKey = cardKey;
     }
+    // Your own hand, named on your cards: "Ace high", "Flush, King high".
+    setHandName(cardsEl, isMe && cardsHTML ? globalThis.StacksHandName?.name(player.holeCards, gameState.communityCards) : '');
     const savedLifeBar = samePlayer ? el.querySelector('.np-life-bar') : null;
     el.dataset.renderedUser = player.userId;
     el.innerHTML = `
@@ -1955,6 +1980,20 @@ function updateNameplates() {
     // Re-apply active badge after re-render (badges are stored in activeBadges{})
     applyBadge(visualPos);
   }
+}
+
+// A small label on the hero's cards. It is its own element so that a new street
+// changes the words without redrawing (and re-dealing) the cards.
+function setHandName(cardsEl, name) {
+  let label = cardsEl.querySelector('.hand-name');
+  if (!name) { label?.remove(); return; }
+  if (!label) {
+    label = document.createElement('div');
+    label.className = 'hand-name';
+    label.setAttribute('aria-label', 'Your hand');
+    cardsEl.appendChild(label);
+  }
+  if (label.textContent !== name) label.textContent = name;
 }
 
 // Dealer button follows the dealer's visual seat, including after they fold.
@@ -2144,6 +2183,7 @@ function renderControls() {
     ca.classList.remove('visible');
     bc.innerHTML = '';
     delete bc.dataset.controlsKey;
+    turnKeys = null;
     return;
   }
 
@@ -2172,6 +2212,8 @@ function renderControls() {
   // and stay equal in size; on phones they read as one line.
   const actionLabel = (verb, amount) => `<span class="act-verb">${verb}</span>` +
     (amount == null ? '' : ` <span class="act-amount">${fmtNumber(amount)}</span>`);
+  // The key that presses a button, shown in its corner on desktop (see initHotKeys).
+  const keyHint = key => `<kbd class="act-key" aria-hidden="true">${key}</kbd>`;
   const callText = canCheck ? actionLabel('Check') : (toCall >= myPlayer.stack ? actionLabel('All In') : actionLabel('Call', toCall));
   const rLabel = maxBet === 0 ? 'Bet' : 'Raise';
 
@@ -2209,30 +2251,47 @@ function renderControls() {
       <input type="number" inputmode="numeric" class="bet-amount-input" id="betInput" aria-label="Bet or raise total" min="${minR}" max="${maxR}" value="${minR}">
     </div>` : ''}
     <div class="action-buttons">
-      <button class="action-btn btn-fold" id="foldBtn">Fold</button>
-      <button class="action-btn btn-check-call" id="ccBtn">${callText}</button>
-      ${canRaise && maxR > minR ? `<button class="action-btn btn-raise" id="raiseBtn">${actionLabel(rLabel, minR)}</button>` :
-       (canRaise && toCall < myPlayer.stack && maxR > maxBet ? `<button class="action-btn btn-raise" id="raiseBtn">${actionLabel('All In', myPlayer.stack)}</button>` : '')}
+      <button class="action-btn btn-fold" id="foldBtn">Fold${keyHint('F')}</button>
+      <button class="action-btn btn-check-call" id="ccBtn">${callText}${keyHint('C')}</button>
+      ${canRaise && maxR > minR ? `<button class="action-btn btn-raise" id="raiseBtn">${actionLabel(rLabel, minR)}${keyHint('R')}</button>` :
+       (canRaise && toCall < myPlayer.stack && maxR > maxBet ? `<button class="action-btn btn-raise" id="raiseBtn">${actionLabel('All In', myPlayer.stack)}${keyHint('R')}</button>` : '')}
     </div>
   `;
 
   // Wire up action buttons
-  $('foldBtn')?.addEventListener('click', () => sendAction('fold'));
-  $('ccBtn')?.addEventListener('click', () => sendAction(canCheck ? 'check' : 'call'));
+  const checkOrCall = () => sendAction(canCheck ? 'check' : 'call');
+  // Folding when checking costs nothing throws the hand away: ask first.
+  const fold = () => { if (canCheck) showFoldWarning(bc, checkOrCall); else sendAction('fold'); };
+  $('foldBtn')?.addEventListener('click', fold);
+  $('ccBtn')?.addEventListener('click', checkOrCall);
 
   const rb = $('raiseBtn'), sl = $('betSlider'), bi = $('betInput');
+  const raiseLabel = v => actionLabel(v >= maxR ? 'All In' : rLabel, v) + keyHint('R');
   function updateBetUI(v) {
     v = Math.max(minR, Math.min(maxR, Math.round(v)));
     if (sl) { sl.value = betToSlider(v); sl.setAttribute('aria-valuetext', fmtNumber(v)); }
     if (bi) bi.value = v;
-    if (rb) rb.innerHTML = actionLabel(v >= maxR ? 'All In' : rLabel, v);
+    if (rb) rb.innerHTML = raiseLabel(v);
   }
-  rb?.addEventListener('click', () => {
-    // The numeric input is exact; mapping back from a curved slider can
-    // round a preset down by several chips after the label shows its total.
-    const bet = bi ? Math.max(minR, Math.min(maxR, Math.round(Number(bi.value) || minR))) : minR;
-    sendAction('raise', bet);
+  const currentBet = () => bi ? Math.max(minR, Math.min(maxR, Math.round(Number(bi.value) || minR))) : minR;
+  // The numeric input is exact; mapping back from a curved slider can
+  // round a preset down by several chips after the label shows its total.
+  // (With no amount to choose, the only raise left is all in.)
+  const raise = () => { if (rb) sendAction('raise', bi ? currentBet() : maxR); };
+  rb?.addEventListener('click', raise);
+  // Enter in the amount box places the bet that was typed.
+  bi?.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.repeat || event.isComposing) return;
+    event.preventDefault();
+    updateBetUI(parseInt(bi.value) || minR);
+    raise();
   });
+  const presets = [];
+  turnKeys = {
+    fold, checkOrCall, raise,
+    preset: n => presets[n]?.click(),
+    nudge: steps => { if (bi) updateBetUI(currentBet() + steps * bigBlind); },
+  };
   sl?.addEventListener('input', () => updateBetUI(sliderToBet(parseInt(sl.value))));
   bi?.addEventListener('focus', () => bi.select());
   bi?.addEventListener('input', () => {
@@ -2240,15 +2299,79 @@ function renderControls() {
     if (!isNaN(v)) {
       const clamped = Math.max(minR, Math.min(maxR, Math.round(v)));
       if (sl) { sl.value = betToSlider(clamped); sl.setAttribute('aria-valuetext', fmtNumber(clamped)); }
-      if (rb) rb.innerHTML = actionLabel(clamped >= maxR ? 'All In' : rLabel, clamped);
+      if (rb) rb.innerHTML = raiseLabel(clamped);
     }
   });
   bi?.addEventListener('blur', () => updateBetUI(parseInt(bi.value) || minR));
   document.querySelectorAll('.bet-preset').forEach(b => {
+    presets.push(b);
     b.addEventListener('click', () => {
       const v = Math.min(parseInt(b.dataset.amt), maxR);
       updateBetUI(v);
     });
+  });
+}
+
+// ============================================================
+//  FOLD WARNING — never throw a hand away when checking is free
+// ============================================================
+let foldWarningAt = 0;
+function showFoldWarning(bc, check) {
+  if (bc.querySelector('.fold-warning')) return;
+  const warning = document.createElement('div');
+  warning.className = 'fold-warning';
+  warning.setAttribute('role', 'alertdialog');
+  warning.setAttribute('aria-label', 'Fold when you can check?');
+  warning.innerHTML = '<p><strong>You can check for free.</strong> Folding gives up your hand for nothing.</p>' +
+    '<div class="fold-warning-buttons"><button type="button" class="action-btn btn-check-call" data-choice="check">Check</button>' +
+    '<button type="button" class="action-btn btn-fold" data-choice="fold">Fold anyway</button></div>';
+  warning.querySelector('[data-choice="check"]').addEventListener('click', () => { warning.remove(); check(); });
+  warning.querySelector('[data-choice="fold"]').addEventListener('click', () => { warning.remove(); sendAction('fold'); });
+  warning.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); warning.remove(); $('ccBtn')?.focus(); } });
+  bc.prepend(warning);
+  foldWarningAt = Date.now();
+  warning.querySelector('[data-choice="check"]').focus();
+}
+
+// ============================================================
+//  HOT KEYS — act from the keyboard on your turn
+//  F fold · C check or call · R (or B) bet or raise the amount shown
+//  1–4 the bet sizes (Min, 1/2 Pot, Pot, All In) · ↑ ↓ one big blind more or less
+// ============================================================
+let turnKeys = null; // what the keys do right now; null when it is not our turn
+const HOT_KEYS_KEY = 'satoshistacks.hot-keys.v1';
+function hotKeyFor(event, warningOpen) {
+  if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return null;
+  const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  if (warningOpen) return key === 'c' ? 'warning-check' : key === 'f' ? 'warning-fold' : key === 'Escape' ? 'warning-close' : null;
+  return { f: 'fold', c: 'checkOrCall', r: 'raise', b: 'raise', 1: 'preset-0', 2: 'preset-1', 3: 'preset-2', 4: 'preset-3', ArrowUp: 'nudge-up', ArrowDown: 'nudge-down' }[key] || null;
+}
+function applyHotKeys() {
+  document.body.classList.toggle('hot-keys', chatSettings.hotKeys);
+  document.querySelectorAll('.setting-toggle[data-setting="hotKeys"]').forEach(button => {
+    button.classList.toggle('on', chatSettings.hotKeys);
+    button.setAttribute('aria-checked', String(chatSettings.hotKeys));
+  });
+}
+function initHotKeys() {
+  applyHotKeys();
+  document.addEventListener('keydown', event => {
+    if (!chatSettings.hotKeys || !turnKeys || !gameState?.yourTurn || !$('betControls')?.querySelector('.action-buttons')) return;
+    // Never while typing (chat, an amount, a note) or with a dialog in front of the table.
+    const target = event.target;
+    const warning = $('betControls').querySelector('.fold-warning');
+    if (target?.closest && target.closest('input, textarea, select, [contenteditable], dialog, [aria-modal="true"]')) return;
+    if (document.querySelector('dialog[open], [aria-modal="true"]:not(.hidden)')) return;
+    const hit = hotKeyFor(event, !!warning);
+    if (!hit) return;
+    event.preventDefault();
+    if (hit === 'warning-check') warning.querySelector('[data-choice="check"]').click();
+    // A second F confirms the fold, but not as part of the same slip of the hand.
+    else if (hit === 'warning-fold') { if (Date.now() - foldWarningAt > 600) warning.querySelector('[data-choice="fold"]').click(); }
+    else if (hit === 'warning-close') warning.remove();
+    else if (hit.startsWith('preset-')) turnKeys.preset(Number(hit.slice(7)));
+    else if (hit.startsWith('nudge-')) turnKeys.nudge(hit === 'nudge-up' ? 1 : -1);
+    else turnKeys[hit]();
   });
 }
 
@@ -2337,7 +2460,7 @@ function executePreAction() {
   preAction = null;
 
   if (pa === 'call' && toCall > 0 && toCall === preActionToCall) { sendAction('call'); return true; }
-  if (pa === 'fold') { sendAction('fold'); return true; }
+  if (pa === 'fold' && !canCheck) { sendAction('fold'); return true; }
 
   return false;
 }
@@ -2481,10 +2604,11 @@ function clearTimer() {
 // ============================================================
 //  CHAT SYSTEM
 // ============================================================
-const chatSettings = { sound: 'all', playerChat: true, playByPlay: false, autoMuck: true, fourColorDeck: false };
+const chatSettings = { sound: 'all', playerChat: true, playByPlay: false, autoMuck: true, fourColorDeck: false, hotKeys: true };
 // The deck choice is a lasting preference, so unlike the chat switches it is remembered.
 const FOUR_COLOR_KEY = 'satoshistacks.four-color-deck.v1';
 try { chatSettings.fourColorDeck = localStorage.getItem(FOUR_COLOR_KEY) === '1'; } catch {}
+try { chatSettings.hotKeys = localStorage.getItem(HOT_KEYS_KEY) !== '0'; } catch {}
 function applyDeckColors() {
   document.body.classList.toggle('four-color-deck', chatSettings.fourColorDeck);
   document.querySelectorAll('.setting-toggle[data-setting="fourColorDeck"]').forEach(button => {
@@ -2779,6 +2903,10 @@ function initChat() {
         document.body.classList.toggle('four-color-deck', chatSettings.fourColorDeck);
         try { localStorage.setItem(FOUR_COLOR_KEY, chatSettings.fourColorDeck ? '1' : '0'); } catch {}
       }
+      if (key === 'hotKeys') {
+        document.body.classList.toggle('hot-keys', chatSettings.hotKeys);
+        try { localStorage.setItem(HOT_KEYS_KEY, chatSettings.hotKeys ? '1' : '0'); } catch {}
+      }
     });
   });
 
@@ -2806,7 +2934,7 @@ function openTableOptions() {
   if (!gameState) parts.push('Connecting…');
   else if (!state.realMoney) parts.push('Demo chips');
   // Players are told what the house takes.
-  if (gameState && state.rakeBps > 0) parts.push(`Rake ${state.rakeBps / 100}% of pots that see a flop${state.rakeCap ? `, at most ${fmt(state.rakeCap)}` : ''}`);
+  if (gameState && state.rakeBps > 0) parts.push(`Rake ${state.rakeBps / 100}% of pots that see a flop${state.rakeCap ? `, at most ${fmt(state.rakeCap)}` : ''}${state.rakeMinPlayers >= 3 ? `; no rake with fewer than ${state.rakeMinPlayers} players in the hand` : ''}`);
   $('tableOptionsSummary').textContent = parts.join(' · ');
   const dialog = $('tableOptions');
   if (!dialog.open) dialog.showModal();
@@ -3607,6 +3735,10 @@ function updateTableActions() {
     postBtn.dataset.post = myPlayer.postBlindNext ? '0' : '1';
   }
 
+  // Add chips: a real-money stack that is below the table maximum.
+  const topUpBtn = $('topUpBtn');
+  if (topUpBtn) topUpBtn.style.display = isRealMoneyTable() && myPlayer.stack > 0 && !myPlayer.busted && myPlayer.stack < gameState.maxBuyin ? 'block' : 'none';
+
   // Sit Out button: only when actively playing (not sitting out, not busted)
   if (myPlayer.sittingOut || myPlayer.busted) {
     sitOutBtn.style.display = 'none';
@@ -3685,7 +3817,7 @@ function showRebuyDialog() {
   if (isRealMoneyTable()) {
     // An empty stack is refilled from the account, into the same seat.
     if (myPlayer.stack <= 0) { requestRealMoneyBuyin(); return; }
-    showToast('Cash out and buy back in to change your stack');
+    showTopUpDialog();
     return;
   }
 
@@ -3697,6 +3829,51 @@ function showRebuyDialog() {
   // Show buy-in dialog for rebuy
   buyinMode = 'rebuy';
   showBuyinDialog();
+}
+
+// Add chips to a stack that is still in play, up to the table maximum. The
+// player picks the total to have in front of them; the account pays the difference.
+function topUpRange(stack, minBuyin, maxBuyin, step) {
+  if (!(stack > 0) || stack >= maxBuyin) return null;
+  const min = Math.min(maxBuyin, Math.max(minBuyin, (Math.floor(stack / step) + 1) * step));
+  return { min, max: maxBuyin };
+}
+function showTopUpDialog() {
+  const me = gameState?.players?.find(p => p && p.userId === myUserId);
+  if (!me || !socket) return;
+  if (!mySessionToken) { showToast('Sign in to add chips.'); return; }
+  const step = tableCurrency === 'grains' ? 1000 : 100;
+  const range = topUpRange(me.stack, gameState.minBuyin, gameState.maxBuyin, step);
+  if (!range) { showToast(`Your stack is already at the table maximum of ${fmt(gameState.maxBuyin)}.`, 'info'); return; }
+  const adds = total => `Adds ${fmt(Math.max(0, total - (gameState?.players?.find(p => p && p.userId === myUserId)?.stack ?? me.stack)))} from your account`;
+  const body =
+    `<p id="buyinAccountBalance" role="status">Checking account balance…</p><div class="wallet-amount">Top up your stack to</div>` +
+    `<div class="wallet-buyin-value"><b id="topUpAmt">${fmt(range.max)}</b></div>` +
+    `<input id="topUpSlider" class="wallet-slider" aria-label="Stack after topping up, in ${moneyName} (${moneyUnit})" type="range" min="${range.min}" max="${range.max}" step="${step}" value="${range.max}">` +
+    `<div class="wallet-slider-ends"><span>${fmt(range.min)}</span><span>${fmt(range.max)}</span></div>` +
+    `<p class="wallet-status" id="topUpAdds">${adds(range.max)}</p>` +
+    `<p class="wallet-status wallet-fine">The table maximum is ${fmt(range.max)}. If you are in a hand, the chips are added when it ends, bringing your stack up to this total.</p>` +
+    `<button class="wallet-btn" data-action="confirm-top-up">Add chips from account</button><button class="wallet-btn secondary" data-action="account-deposit">Deposit ${moneyName}</button>`;
+  showWalletModal('Add chips', body);
+  walletView = 'top-up';
+  fetchWalletState().then(state => { const label = $('buyinAccountBalance'); if (label) label.textContent = `Available in your account: ${fmt(state.availableSats)}`; }).catch(error => showToast(error.message));
+  const slider = $('topUpSlider');
+  slider?.addEventListener('input', () => { $('topUpAmt').textContent = fmt(Number(slider.value)); $('topUpAdds').textContent = adds(Number(slider.value)); });
+}
+async function confirmTopUp() {
+  if (walletRequestPending) return;
+  if (!socket?.connected || !mySessionToken) { showToast('Reconnect and sign in before adding chips.'); return; }
+  const targetStack = Number($('topUpSlider')?.value);
+  const me = gameState?.players?.find(p => p && p.userId === myUserId);
+  if (!me || !Number.isSafeInteger(targetStack)) return;
+  walletRequestPending = true;
+  try {
+    const funds = await fetchWalletState();
+    const needed = targetStack - me.stack;
+    if (needed > 0 && funds.availableSats < needed) { showAccountDeposit(needed - funds.availableSats); return; }
+    socket.emit('topup-request', { tableId: myTableId, sessionToken: mySessionToken, targetStack });
+  } catch (error) { showToast(error.message); }
+  finally { walletRequestPending = false; }
 }
 
 function showPlayerProfile(userId) {
@@ -3891,6 +4068,7 @@ async function init() {
   if ($('tablePotAmount')) $('tablePotAmount').textContent = fmt(0);
 
   initChat();
+  initHotKeys();
   initBuyinDialog();
   initMobileChat();
   $('mobileAccountActions').addEventListener('click', e => {
@@ -3963,6 +4141,8 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'generate-buyin-invoice': generateBuyinInvoice(); break;
+    case 'confirm-top-up': confirmTopUp(); break;
+    case 'top-up': showTopUpDialog(); break;
     case 'confirm-cashout': confirmCashout(); break;
     case 'confirm-pasted-cashout': confirmCashout(true); break;
     case 'paste-ecash-note': pasteEcashNote(); break;

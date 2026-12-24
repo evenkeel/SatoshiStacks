@@ -169,7 +169,10 @@ already sent) carry on. Closing is refused while anyone is seated.
 
 The real-Scruple table takes `SCRUPLE_RAKE_BPS` (250 = 2.5%) of each pot that
 sees a flop, at most `SCRUPLE_RAKE_CAP_GRAINS` (20,000, two big blinds at Silo
-1M) a hand. Until 2026-12-13 it was 1%, at most 3,000. A hand that ends
+1M) a hand. Until 2026-12-13 it was 1%, at most 3,000. A hand dealt to fewer
+than `SCRUPLE_RAKE_MIN_PLAYERS` players (3) is not raked: heads-up play is free
+(since 2026-12-24). What counts is how many players were dealt cards, not how
+many are left when the flop comes. A hand that ends
 before the flop is not raked, and a bet nobody called is returned before the
 rake is worked out. With side pots, each pot pays its share. The amount is
 written to `xsl_rake` in the same transaction as the hand and the table

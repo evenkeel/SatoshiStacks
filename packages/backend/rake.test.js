@@ -17,8 +17,8 @@ const PokerGame = require('./poker-game');
 console.log = () => {};
 
 const games = [];
-function game(stacks, { rakeBps = 100, rakeCap = 3000, realMoney = false, persist = false, tableId = 'silo1m' } = {}) {
-  const g = new PokerGame(tableId, { smallBlind: 500, bigBlind: 1000, minBuyin: 20000, maxBuyin: 100000, realMoney, rakeBps, rakeCap });
+function game(stacks, { rakeBps = 100, rakeCap = 3000, rakeMinPlayers = 0, realMoney = false, persist = false, tableId = 'silo1m' } = {}) {
+  const g = new PokerGame(tableId, { smallBlind: 500, bigBlind: 1000, minBuyin: 20000, maxBuyin: 100000, realMoney, rakeBps, rakeCap, rakeMinPlayers });
   if (!persist) { g.saveSnapshot = () => {}; g.saveHandToDatabase = () => {}; }
   g.startActionTimer = () => {}; g.deductTimeBank = () => {};
   g.dramaticRunOut = function () {
@@ -198,7 +198,7 @@ test('a play-money table records no rake income, and the setting survives a snap
 });
 
 test('only the real Scruple table is configured with a rake', () => {
-  assert.deepEqual(config.tableRake('silo1m'), { bps: 250, cap: 20000 });
+  assert.deepEqual(config.tableRake('silo1m'), { bps: 250, cap: 20000, minPlayers: 3 });
   // What that means at Silo 1M (blinds 5,000/10,000): 2.5% of a pot that sees a
   // flop, never more than two big blinds, and nothing when there is no flop.
   const table = config.TABLE_CONFIGS.silo1m;
@@ -208,6 +208,36 @@ test('only the real Scruple table is configured with a rake', () => {
   assert.deepEqual([20000, 100000, 400000, 800000, 2000000].map(pot => g.computeRake(pot)), [500, 2500, 10000, 20000, 20000]);
   g.communityCards = [];
   assert.equal(g.computeRake(2000000), 0, 'no flop, no rake');
-  assert.deepEqual(config.tableRake('station100'), { bps: 0, cap: 0 });
-  assert.deepEqual(config.tableRake('nope'), { bps: 0, cap: 0 });
+  assert.deepEqual(config.tableRake('station100'), { bps: 0, cap: 0, minPlayers: 0 });
+  assert.deepEqual(config.tableRake('nope'), { bps: 0, cap: 0, minPlayers: 0 });
+});
+
+test('a heads-up hand is free; the same table rakes again once a third player is dealt in', () => {
+  const headsUp = game([100000, 100000], { rakeMinPlayers: 3 });
+  play(headsUp, passive);
+  assert.equal(headsUp.communityCards.length, 5);
+  assert.equal(headsUp.handRake, 0);
+  assert.equal(sumStacks(headsUp), 200000);
+  assert.doesNotMatch(headsUp.currentHandLog.join('\n'), /Rake/);
+
+  const three = game([100000, 100000, 100000], { rakeMinPlayers: 3 });
+  play(three, passive); // three put in 1,000: a 3,000 pot
+  assert.equal(three.handRake, 30);
+  assert.equal(sumStacks(three), 300000 - 30);
+
+  // What counts is who was dealt in: three-handed stays raked when one folds before the flop.
+  const folded = game([100000, 100000, 100000], { rakeMinPlayers: 3 });
+  let first = true;
+  play(folded, () => { if (first) { first = false; return { action: 'fold' }; } return { action: 'check' }; });
+  assert.equal(folded.communityCards.length, 5);
+  assert.ok(folded.handRake > 0);
+
+  // A seated player who sits the hand out is not in it: the two who play are heads-up.
+  const sitting = game([100000, 100000, 100000], { rakeMinPlayers: 3 });
+  sitting.players[2].sittingOut = true;
+  play(sitting, passive);
+  assert.equal(sitting.handRake, 0);
+
+  // The setting survives a restart with the table.
+  assert.equal(PokerGame.deserializeState(headsUp.serializeState()).rakeMinPlayers, 3);
 });

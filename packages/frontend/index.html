@@ -16,9 +16,9 @@
 <link rel="stylesheet" href="/club.css?v=6">
 <link rel="stylesheet" href="/motion.css?v=2">
 <link rel="stylesheet" href="/table-layout.css?v=10">
-<link rel="stylesheet" href="/bunker.css?v=22">
+<link rel="stylesheet" href="/bunker.css?v=23">
 <link rel="stylesheet" href="/phone.css?v=1">
-<link rel="stylesheet" href="/arcade.css?v=12">
+<link rel="stylesheet" href="/arcade.css?v=14">
 <!-- CSS extracted to styles.css -->
 </head>
 <body class="poker-app">
@@ -99,6 +99,7 @@
 <div class="table-actions-bar" id="tableActionsBar">
   <button type="button" class="table-action-btn resume" id="sitBackInBtn" style="display:none" data-action="sit-back-in">Sit Back In</button>
   <button type="button" class="table-action-btn resume" id="postBlindBtn" style="display:none" data-action="post-blind">Post big blind &amp; play now</button>
+  <button class="table-action-btn" id="topUpBtn" data-action="top-up" style="display:none">Add Chips</button>
   <button class="table-action-btn" id="sitOutBtn" data-action="sit-out">Sit Out Next Hand</button>
   <button class="table-action-btn stand-up" id="standUpBtn" data-action="stand-up">Stand Up</button>
 </div>
@@ -143,6 +144,10 @@
 <span>Four-Color Deck</span>
 <button type="button" class="setting-toggle" data-setting="fourColorDeck" role="switch" aria-label="Four-color deck" aria-checked="false"></button>
 </div>
+<div class="setting-row desktop-only-setting" title="F fold · C check or call · R bet or raise · 1–4 bet sizes · ↑ ↓ adjust">
+<span>Hot Keys</span>
+<button type="button" class="setting-toggle on" data-setting="hotKeys" role="switch" aria-label="Hot keys" aria-checked="true"></button>
+</div>
 </div>
 <div class="chat-input-area" id="chatInputArea">
 <input class="chat-input" id="chatInput" aria-label="Chat message" type="text" placeholder="Message the table…" maxlength="120">
@@ -159,6 +164,8 @@
   <div class="setting-row"><span>Player chat</span><button type="button" class="setting-toggle on" data-setting="playerChat" role="switch" aria-label="Player chat" aria-checked="true"></button></div>
   <div class="setting-row"><span>Play-by-play</span><button type="button" class="setting-toggle" data-setting="playByPlay" role="switch" aria-label="Play-by-play" aria-checked="false"></button></div>
   <div class="setting-row"><span>Four-color deck</span><button type="button" class="setting-toggle" data-setting="fourColorDeck" role="switch" aria-label="Four-color deck" aria-checked="false"></button></div>
+  <div class="setting-row desktop-only-setting"><span>Hot keys</span><button type="button" class="setting-toggle on" data-setting="hotKeys" role="switch" aria-label="Hot keys" aria-checked="true"></button></div>
+  <p class="hot-keys-help desktop-only-setting">On your turn: <kbd>F</kbd> fold · <kbd>C</kbd> check or call · <kbd>R</kbd> bet or raise the amount shown · <kbd>1</kbd>–<kbd>4</kbd> bet sizes · <kbd>↑</kbd> <kbd>↓</kbd> a big blind more or less · <kbd>Enter</kbd> in the amount box places the bet.</p>
   <button type="button" class="table-options-history" data-action="table-hand-history">View hand history <span aria-hidden="true">↗</span></button>
   <div id="desktopAccountActions" class="desktop-account-actions"><p class="signed-in-as" id="signedInAs"></p><div><button type="button" data-action="edit-profile">Edit profile</button><button type="button" data-action="sign-out">Sign out</button></div></div>
   <div id="mobileAccountActions" class="mobile-account-actions"></div>
@@ -271,7 +278,8 @@
 <script src="/js/providers.js?v=21"></script>
 <script src="/js/cards.js?v=27"></script>
 <script src="/js/amounts.js?v=3"></script>
-<script src="/js/wallet-ui.js?v=27"></script>
+<script src="/js/hand-name.js?v=1"></script>
+<script src="/js/wallet-ui.js?v=28"></script>
 <script src="/js/hand-share.js?v=1"></script>
 <script src="/js/local-account.js?v=4"></script>
 <script src="/js/profile.js?v=8"></script>
@@ -279,7 +287,7 @@
 <script src="/js/table-motion.js?v=4"></script>
 <script src="/js/pot-pile.js?v=3"></script>
 <script src="/js/responsive-table.js?v=1"></script>
-<script src="/js/app.js?v=80"></script>
+<script src="/js/app.js?v=81"></script>
 <script src="/js/desktop-table.js?v=9"></script>
 <script src="/js/table-themes.js?v=10"></script>
 </body>

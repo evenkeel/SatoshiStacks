@@ -75,12 +75,12 @@ test('uncollected notes are listed in the account with a way to open them; the n
   // Notes that still hold money stay in the open; finished ones are under History.
   const [open, folded] = html.split('id="walletHistory"');
   assert.match(open, /Ready to collect[\s\S]*Being prepared/);
-  assert.doesNotMatch(open, /Collected/);
-  assert.match(folded, /Past ecash withdrawals[\s\S]*7,000\sgr<br><small>Collected/);
+  assert.doesNotMatch(open, /Cashed/);
+  assert.match(folded, /Past ecash withdrawals[\s\S]*7,000\sgr<br><small>Cashed/);
   assert.match(html, /30,000\sgr<br><small>Ready to collect<\/small>/);
   assert.match(html, /data-action="show-ecash-note" data-request="req-ready">Show note/);
   assert.match(html, /Being prepared/);
-  assert.match(html, /Collected/);
+  assert.match(html, /Cashed/);
   assert.equal((html.match(/show-ecash-note/g) || []).length, 1, 'only a ready note can be opened');
   assert.equal(html.includes(NOTE), false);
   assert.match(html, /<li><span>Pending withdrawals<\/span><span>35,000\sgr<\/span><\/li>/);

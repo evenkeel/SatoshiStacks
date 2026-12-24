@@ -69,6 +69,68 @@ function createTableTransfers({ db, config, getGame, isPaused = () => false, dep
     }
   }
 
+  // Topping up a stack that is still in play, to a total the player chooses, never
+  // above the table maximum. A player in the current hand is topped up when it
+  // ends (settlePendingTopUps), with whatever then brings the stack to that total:
+  // nothing moves until then, so a hand is never played with chips added mid-way,
+  // and winning the hand cannot leave anyone bought in for more than the maximum.
+  function topUpFromAccount({ userId, tableId, targetStack }) {
+    if (!config.isRealMoney(tableId)) throw new Error('Not a real-money table');
+    if (isPaused()) throw new Error('Table wallet is temporarily paused');
+    const game = getGame(tableId);
+    const seated = game?.players.find(p => p && p.userId === userId);
+    if (!seated || seated._pendingRemoval) throw new Error('Take a seat before adding chips');
+    if (typeof game.topUpChips !== 'function') throw new Error('Adding chips is unavailable at this table');
+    const tc = config.TABLE_CONFIGS?.[tableId] || game;
+    if (!Number.isSafeInteger(targetStack) || targetStack < tc.minBuyin || targetStack > tc.maxBuyin) throw new Error('Amount outside table buy-in limits');
+    if (game.persistenceFailed) throw new Error('Table paused: persistence needs operator attention');
+    if (targetStack <= seated.stack) throw new Error(seated.stack >= tc.maxBuyin ? 'Your stack is already at the table maximum.' : 'Choose more than you have at the table.');
+    const inHand = game.handInProgress && seated.participatedThisHand;
+    // An empty stack between hands is a buy-back (buyInFromAccount). All in during a hand, it can still be asked for.
+    if (seated.busted || (seated.stack <= 0 && !inHand)) throw new Error('Buy back in from your seat to add chips');
+    if (inHand) {
+      if (db.getAccountBalance(userId) < targetStack - seated.stack) throw new Error(`Insufficient account balance. ${depositHint}`);
+      seated.pendingTopUp = targetStack;
+      return { status: 'pending', targetStack };
+    }
+    delete seated.pendingTopUp;
+    return applyTopUp({ game, seated, tableId, targetStack });
+  }
+  function applyTopUp({ game, seated, tableId, targetStack }) {
+    const amountSats = targetStack - seated.stack;
+    if (amountSats <= 0) return { status: 'none', amountSats: 0, stack: seated.stack };
+    if (db.getAccountBalance(seated.userId) < amountSats) throw new Error(`Insufficient account balance. ${depositHint}`);
+    const before = seated.stack;
+    try {
+      db.db.transaction(() => {
+        db.debitAccount(seated.userId, tableId, 'table_buyin', amountSats);
+        const added = game.topUpChips(seated.userId, amountSats);
+        if (!added.success) throw new Error(added.error);
+        game.saveSnapshot(); // the chips and the debit commit together
+      })();
+    } catch (error) { seated.stack = before; throw error; }
+    return { status: 'added', amountSats, stack: seated.stack };
+  }
+  // Called once a hand is over: every top-up asked for during it is made now.
+  // One that cannot be made (the balance was spent, the wallet is paused) is
+  // dropped and reported; it never holds up the table.
+  function settlePendingTopUps(tableId) {
+    const game = getGame(tableId);
+    if (!game || game.handInProgress) return [];
+    const results = [];
+    for (const seated of game.players) {
+      if (!seated || !seated.pendingTopUp) continue;
+      const targetStack = seated.pendingTopUp;
+      delete seated.pendingTopUp;
+      if (seated._pendingRemoval) continue;
+      try {
+        if (isPaused()) throw new Error('Table wallet is temporarily paused');
+        results.push({ userId: seated.userId, ...applyTopUp({ game, seated, tableId, targetStack }) });
+      } catch (error) { results.push({ userId: seated.userId, status: 'failed', error: error.message }); }
+    }
+    return results;
+  }
+
   function returnStackToAccount({ userId, tableId }) {
     if (!config.isRealMoney(tableId)) throw new Error('Not a real-money table');
     const game = getGame(tableId);
@@ -86,7 +148,7 @@ function createTableTransfers({ db, config, getGame, isPaused = () => false, dep
     } catch (error) { game.players = before; throw error; }
   }
 
-  return { buyInFromAccount, returnStackToAccount };
+  return { buyInFromAccount, returnStackToAccount, topUpFromAccount, settlePendingTopUps };
 }
 
 // What a returning player must bring back to a table: the stack they left it

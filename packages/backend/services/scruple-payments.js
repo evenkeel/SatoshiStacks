@@ -576,7 +576,7 @@ function createScruplePayments(deps) {
 
   // ======================= ACCOUNT <-> TABLE ==============================
 
-  const { buyInFromAccount, returnStackToAccount } = createTableTransfers({
+  const { buyInFromAccount, returnStackToAccount, topUpFromAccount, settlePendingTopUps } = createTableTransfers({
     db, config, getGame, isPaused: () => breaker.tripped, depositHint: 'Deposit Scruple first.',
   });
 
@@ -933,7 +933,7 @@ function createScruplePayments(deps) {
 
   return {
     rail: 'scruple',
-    buyInFromAccount, returnStackToAccount,
+    buyInFromAccount, returnStackToAccount, topUpFromAccount, settlePendingTopUps,
     getDepositAddress, depositAddressFor: userId => { const row = depositAddressRow(userId); return row ? row.address : null; },
     requestWithdrawal,
     maintain, status: () => ({ ...lastStatus }),

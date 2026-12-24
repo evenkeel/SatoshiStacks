@@ -100,6 +100,10 @@ const SCRUPLE = {
   // three big blinds.) Players see both figures in the table menu.
   rakeBps: integerSetting('SCRUPLE_RAKE_BPS', 250, 0, 1000),
   rakeCapGrains: integerSetting('SCRUPLE_RAKE_CAP_GRAINS', 20000, 0),
+  // A hand dealt to fewer players than this is not raked. 3 = heads-up play is
+  // free (owner's decision, 2026-12-24: with two players nearly every pot sees a
+  // flop, and the rake cost each of them more than a good player wins).
+  rakeMinPlayers: integerSetting('SCRUPLE_RAKE_MIN_PLAYERS', 3, 0, 6),
   pollMs: integerSetting('SCRUPLE_POLL_MS', 10000, 500, 600000),
   rpcTimeoutMs: integerSetting('SCRUPLE_RPC_TIMEOUT_MS', 10000, 100, 60000),
   tellerTimeoutMs: integerSetting('SCRUPLE_TELLER_TIMEOUT_MS', 120000, 1000, 600000),
@@ -283,7 +287,7 @@ module.exports = {
   // The rake a table takes. Only a table playing for real Scruple is raked.
   tableRake(tableId) {
     return this.SCRUPLE_ENABLED && this.isRealMoney(tableId)
-      ? { bps: this.SCRUPLE.rakeBps, cap: this.SCRUPLE.rakeCapGrains } : { bps: 0, cap: 0 };
+      ? { bps: this.SCRUPLE.rakeBps, cap: this.SCRUPLE.rakeCapGrains, minPlayers: this.SCRUPLE.rakeMinPlayers } : { bps: 0, cap: 0, minPlayers: 0 };
   },
 
   // Anti-rathole

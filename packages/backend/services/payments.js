@@ -128,7 +128,7 @@ function createPayments(deps) {
   }
 
   // Account <-> table moves are shared with the Scruple rail (table-transfers.js).
-  const { buyInFromAccount, returnStackToAccount } = createTableTransfers({
+  const { buyInFromAccount, returnStackToAccount, topUpFromAccount, settlePendingTopUps } = createTableTransfers({
     db, config, getGame, isPaused: () => breaker.tripped, depositHint: 'Deposit bitcoin first.',
   });
 
@@ -448,7 +448,7 @@ function createPayments(deps) {
   }
 
   return {
-    buyInFromAccount, returnStackToAccount,
+    buyInFromAccount, returnStackToAccount, topUpFromAccount, settlePendingTopUps,
     createDepositInvoice,
     creditDeposit,
     requestWithdrawal,

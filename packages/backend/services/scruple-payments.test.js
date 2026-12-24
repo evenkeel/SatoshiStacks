@@ -384,6 +384,107 @@ test('buy-in and stack return move grains between the account and the Scruple ta
   assert.equal(db.db.prepare('SELECT COUNT(*) AS n FROM wallet_credits').get().n, 0);
 });
 
+test('a seated player tops up from the account: at once between hands, after the hand when in one, never past the table maximum', async () => {
+  const ctx = setup();
+  const { game, payments } = ctx;
+  const stop = () => { clearTimeout(game.handStartTimeout); game.handStartTimeout = null; };
+  const stackOf = id => game.players.find(p => p && p.userId === id).stack;
+  const topUp = (userId, targetStack) => payments.topUpFromAccount({ userId, tableId: 'testsilo', targetStack });
+  await deposit(ctx, 'alice', 300000);
+  await deposit(ctx, 'bob', 100000);
+  payments.buyInFromAccount({ userId: 'alice', tableId: 'testsilo', amountSats: 60000 });
+  payments.buyInFromAccount({ userId: 'bob', tableId: 'testsilo', amountSats: 100000 });
+  stop();
+  const owed = payments.totalOwed();
+
+  // Refused before anything moves.
+  assert.throws(() => topUp('alice', 100001), /buy-in limits/);
+  assert.throws(() => topUp('alice', 60000), /Choose more/);
+  assert.throws(() => topUp('carol', 80000), /Take a seat/);
+  assert.throws(() => topUp('bob', 100000), /already at the table maximum/);
+  assert.throws(() => payments.topUpFromAccount({ userId: 'alice', tableId: 'station100', targetStack: 9000 }), /Not a real-money table/);
+  assert.equal(db.getAccountBalance('alice'), 240000);
+
+  // Between hands: the chips are there at once, and the account paid exactly the difference.
+  assert.deepEqual(topUp('alice', 90000), { status: 'added', amountSats: 30000, stack: 90000 });
+  assert.equal(stackOf('alice'), 90000);
+  assert.equal(db.getAccountBalance('alice'), 210000);
+  assert.equal(payments.totalOwed(), owed, 'grains moved to the table are still owed, no more and no less');
+  assert.deepEqual(topUp('alice', 100000), { status: 'added', amountSats: 10000, stack: 100000 });
+  assert.throws(() => topUp('alice', 100000), /already at the table maximum/);
+  assert.equal(db.getAccountBalance('alice'), 200000);
+
+  // In a hand: nothing moves until it is over.
+  game.startNewHand();
+  const before = stackOf('alice');
+  assert.ok(before < 100000, 'alice has posted a blind');
+  assert.deepEqual(topUp('alice', 100000), { status: 'pending', targetStack: 100000 });
+  assert.equal(stackOf('alice'), before);
+  assert.equal(db.getAccountBalance('alice'), 200000);
+  assert.deepEqual(payments.settlePendingTopUps('testsilo'), [], 'not while the hand is being played');
+  assert.equal(game.topUpChips('alice', 1).success, false, 'the engine itself refuses chips mid-hand');
+  // Alice gives the hand up: she is topped up by exactly what it cost her.
+  let guard = 0;
+  while (game.handInProgress && guard++ < 20) {
+    const p = game.players[game.currentPlayerIndex];
+    if (p.userId === 'alice') assert.ok(game.processAction('alice', 'fold').valid);
+    else if (!game.processAction(p.userId, 'check').valid) assert.ok(game.processAction(p.userId, 'call').valid);
+  }
+  stop();
+  const lost = 100000 - stackOf('alice');
+  assert.ok(lost > 0);
+  assert.deepEqual(payments.settlePendingTopUps('testsilo'), [{ userId: 'alice', status: 'added', amountSats: lost, stack: 100000 }]);
+  assert.equal(stackOf('alice'), 100000);
+  assert.equal(db.getAccountBalance('alice'), 200000 - lost);
+  assert.deepEqual(payments.settlePendingTopUps('testsilo'), [], 'a top-up is made once');
+  assert.equal(payments.totalOwed(), owed);
+
+  // Asked for during a hand she then wins: she is already at the maximum, so nothing is added.
+  game.startNewHand();
+  assert.equal(topUp('alice', 100000).status, 'pending');
+  guard = 0;
+  while (game.handInProgress && guard++ < 20) {
+    const p = game.players[game.currentPlayerIndex];
+    if (p.userId === 'bob') assert.ok(game.processAction('bob', 'fold').valid);
+    else if (!game.processAction(p.userId, 'check').valid) assert.ok(game.processAction(p.userId, 'call').valid);
+  }
+  stop();
+  const won = stackOf('alice');
+  assert.ok(won > 100000);
+  const balance = db.getAccountBalance('alice');
+  assert.deepEqual(payments.settlePendingTopUps('testsilo'), [{ userId: 'alice', status: 'none', amountSats: 0, stack: won }]);
+  assert.equal(stackOf('alice'), won);
+  assert.equal(db.getAccountBalance('alice'), balance);
+  assert.equal(payments.totalOwed(), owed);
+
+  // All in with nothing behind, she can still ask; winning the pot means nothing is added.
+  game.startNewHand();
+  guard = 0;
+  while (game.players[game.currentPlayerIndex].userId !== 'alice' && guard++ < 5) {
+    const p = game.players[game.currentPlayerIndex];
+    if (!game.processAction(p.userId, 'check').valid) assert.ok(game.processAction(p.userId, 'call').valid);
+  }
+  const alice = game.players.find(p => p && p.userId === 'alice');
+  assert.ok(game.processAction('alice', 'raise', alice.stack + alice.currentBet).valid);
+  assert.equal(alice.stack, 0);
+  assert.deepEqual(topUp('alice', 100000), { status: 'pending', targetStack: 100000 });
+  assert.ok(game.processAction('bob', 'fold').valid);
+  stop();
+  assert.equal(payments.settlePendingTopUps('testsilo')[0].status, 'none');
+  assert.equal(db.getAccountBalance('alice'), balance);
+
+  // A table paused because its state could not be saved takes no chips.
+  game.persistenceFailed = true;
+  assert.equal(game.topUpChips('bob', 1000).success, false);
+  assert.throws(() => topUp('bob', 100000), /Table paused/);
+  game.persistenceFailed = false;
+  // The engine's own limits, whatever the caller checked.
+  assert.equal(game.topUpChips('bob', 100000).success, false, 'never past the table maximum');
+  assert.equal(game.topUpChips('bob', 0).success, false);
+  assert.equal(game.topUpChips('nobody', 1000).success, false);
+  assert.equal(payments.totalOwed(), owed);
+});
+
 // ============================== withdrawals ===============================
 
 test('a withdrawal is debited at once, signed once, sent, and final after two confirmations', async () => {
