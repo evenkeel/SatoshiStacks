@@ -305,6 +305,7 @@ function recoverInProgressHands() {
         // The rake is a setting, not part of a hand: the current one applies.
         game.rakeBps = config.tableRake(table_id).bps;
         game.rakeCap = config.tableRake(table_id).cap;
+        game.rakeMinPlayers = config.tableRake(table_id).minPlayers;
         walletHandlers.wireGame(table_id, game);
         for (const player of game.players) {
           if (!player) continue;

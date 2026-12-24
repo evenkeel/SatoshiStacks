@@ -49,6 +49,8 @@ class PokerGame {
     // ("no flop, no drop"), never more than rakeCap chips. 0 = no rake.
     this.rakeBps = Math.max(0, Math.floor(Number(options.rakeBps) || 0));
     this.rakeCap = Math.max(0, Math.floor(Number(options.rakeCap) || 0));
+    // A hand dealt to fewer players than this is not raked (3 = heads-up is free). 0 = always raked.
+    this.rakeMinPlayers = Math.max(0, Math.floor(Number(options.rakeMinPlayers) || 0));
     this.handRake = 0; // taken from the hand being settled
     this.players = new Array(NUM_SEATS).fill(null);
     this.deck = [];
@@ -873,6 +875,7 @@ class PokerGame {
    */
   computeRake(potTotal) {
     if (!(this.rakeBps > 0) || this.communityCards.length < 3 || !(potTotal > 0)) return 0;
+    if (this.players.filter(p => p && p.participatedThisHand).length < this.rakeMinPlayers) return 0;
     let rake = Math.floor(potTotal * this.rakeBps / 10000);
     if (this.rakeCap > 0) rake = Math.min(rake, this.rakeCap);
     return Math.max(0, Math.min(rake, potTotal));
@@ -1399,6 +1402,7 @@ class PokerGame {
       realMoney: this.realMoney,
       rakeBps: this.rakeBps,
       rakeCap: this.rakeCap,
+      rakeMinPlayers: this.rakeMinPlayers,
       lastRaise: this.lastRaise,
       currentBetToCall: this.getMaxBet(),
       yourTurn: this.handInProgress && this.phase !== 'showdown' && this.players[this.currentPlayerIndex]?.userId === userId
@@ -1855,6 +1859,24 @@ class PokerGame {
   }
 
   /**
+   * Add paid-for chips to a stack that is still in play (a real-money player
+   * topping up). The caller has debited the account in the same transaction.
+   * Never to a player in the current hand, and never past the table maximum.
+   */
+  topUpChips(userId, amount) {
+    const player = this.players.find(p => p && p.userId === userId);
+    if (!player) return { success: false, error: 'Player not found' };
+    if (!Number.isSafeInteger(amount) || amount <= 0) return { success: false, error: 'Invalid amount' };
+    if (this.persistenceFailed) return { success: false, error: 'Table paused: persistence needs operator attention' };
+    if (player._pendingRemoval || player.busted) return { success: false, error: 'This seat cannot be topped up' };
+    if (this.handInProgress && player.participatedThisHand) return { success: false, error: 'Wait for the hand to end before adding chips' };
+    if (player.stack + amount > this.maxBuyin) return { success: false, error: 'That is more than the table maximum' };
+    player.stack += amount;
+    this.logPlayerStatus(player, `adds ${amount} chips (stack ${player.stack})`);
+    return { success: true, stack: player.stack };
+  }
+
+  /**
    * Rebuy — set player stack to chosen amount (2000-10000).
    * Only allowed when not in an active hand (folded or between hands).
    */
@@ -1927,6 +1949,7 @@ class PokerGame {
       realMoney: this.realMoney,
       rakeBps: this.rakeBps,
       rakeCap: this.rakeCap,
+      rakeMinPlayers: this.rakeMinPlayers,
       handRake: this.handRake,
       players: this.players.map(p => {
         if (!p) return null;
@@ -2004,6 +2027,7 @@ class PokerGame {
       realMoney: !!snapshot.realMoney,
       rakeBps: snapshot.rakeBps,
       rakeCap: snapshot.rakeCap,
+      rakeMinPlayers: snapshot.rakeMinPlayers,
     });
     game.handRake = snapshot.handRake || 0;
 

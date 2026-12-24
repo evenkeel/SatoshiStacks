@@ -215,3 +215,81 @@ test('a real-money buy-in from a network that already holds a seat is refused be
     config.isRealMoney=original;
   }
 });
+
+test('a seated player adds chips from the account: at once between hands, and when the hand ends if in one', async () => {
+  const original=config.isRealMoney; config.isRealMoney=()=>true;
+  nostr.scheduleLiveActivityUpdate=()=>{};
+  const server=http.createServer(); const io=new Server(server);
+  const games=new Map(), clients=[]; let payments;
+  const handlers=setup(io,games,new Map(),new Map(),new Map(),()=>{},new Map(),()=>payments,()=>payments);
+  const lnd={
+    async createInvoice({amountSats,secret}) {const paymentHash=require('node:crypto').createHash('sha256').update(Buffer.from(secret,'hex')).digest('hex');return {bolt11:`mock:${amountSats}:${paymentHash}`,paymentHash};},
+    async getSpendableSats(){return 1000000;},
+    async decodeInvoice(invoice) {const [,amount,paymentHash]=invoice.split(':');return {amountSats:Number(amount),paymentHash,destination:'peer'};},
+    async sendPayment() {return {status:'SUCCEEDED'};},
+  };
+  payments=createPayments({db,lnd,config,getGame:id=>games.get(id),onDeposit:handlers.accountDepositConfirmed});
+  const erin={id:'e'.repeat(64),sessionToken:'erin-session'}, finn={id:'f'.repeat(64),sessionToken:'finn-session'};
+  for (const {id,sessionToken} of [erin,finn]) {
+    db.upsertNostrPlayer(id,'npub-test','Player',null);
+    db.setSessionToken(id,sessionToken,Math.floor(Date.now()/1000)+3600);
+  }
+  try {
+    await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+    const origin=`http://127.0.0.1:${server.address().port}`;
+    async function seat(player,address) {
+      const s=connect(origin,{transports:['websocket'],forceNew:true,extraHeaders:{'x-forwarded-for':address}});clients.push(s);await next(s,'connect');
+      const args={tableId:'station100',sessionToken:player.sessionToken};
+      await request(s,'observe-table',args,'observer-joined');
+      const invoice=await request(s,'account-deposit-request',{...args,amountSats:20000},'buyin-invoice');
+      payments.creditDeposit(invoice.paymentHash,20000);
+      await request(s,'buyin-request',{...args,amountSats:6000},'account-buyin-confirmed');
+      return {socket:s,topUp:targetStack=>request(s,'topup-request',{...args,targetStack},'account-topup-result')};
+    }
+    const a=await seat(erin,'198.51.100.30');
+    const game=games.get('station100');
+    const stop=()=>{clearTimeout(game.handStartTimeout);game.handStartTimeout=null;};
+    const stackOf=player=>game.players.find(p=>p?.userId===player.id).stack;
+    // Alone at the table, between hands: the chips arrive at once.
+    assert.deepEqual(await a.topUp(8000),{tableId:'station100',status:'added',amountSats:2000,stack:8000});
+    assert.equal(stackOf(erin),8000);
+    assert.equal(db.getAccountBalance(erin.id),12000);
+    // Past the table maximum, or no more than is already there: refused, nothing moves.
+    assert.match((await a.topUp(10001)).error,/buy-in limits/);
+    assert.match((await a.topUp(8000)).error,/Choose more/);
+    assert.equal(db.getAccountBalance(erin.id),12000);
+    // Someone who is not seated cannot add chips to anything.
+    const watcher=connect(origin,{transports:['websocket'],forceNew:true,extraHeaders:{'x-forwarded-for':'198.51.100.32'}});clients.push(watcher);await next(watcher,'connect');
+    await request(watcher,'observe-table',{tableId:'station100',sessionToken:finn.sessionToken},'observer-joined');
+    assert.match((await request(watcher,'topup-request',{tableId:'station100',sessionToken:erin.sessionToken,targetStack:10000},'account-topup-result')).error,/Take a seat/);
+    watcher.disconnect();
+
+    const b=await seat(finn,'198.51.100.31');
+    stop();
+    game.startNewHand();
+    // In the hand: the request waits, and nothing is debited yet.
+    assert.deepEqual(await b.topUp(10000),{tableId:'station100',status:'pending',targetStack:10000});
+    assert.equal(db.getAccountBalance(finn.id),14000);
+    const settled=next(b.socket,'account-topup-result');
+    let guard=0;
+    while (game.handInProgress && guard++<20) {
+      const p=game.players[game.currentPlayerIndex];
+      if (p.userId===finn.id) assert.ok(game.processAction(finn.id,'fold').valid);
+      else if (!game.processAction(p.userId,'check').valid) assert.ok(game.processAction(p.userId,'call').valid);
+    }
+    stop();
+    // The hand is over: he is brought up to the total he asked for, and told so.
+    const result=await settled;
+    assert.equal(result.status,'added');
+    assert.equal(result.stack,10000);
+    assert.ok(result.amountSats>4000,'the blind he lost is made up as well');
+    assert.equal(stackOf(finn),10000);
+    assert.equal(db.getAccountBalance(finn.id),14000-result.amountSats);
+    assert.equal(result.userId,undefined);
+  } finally {
+    for (const client of clients) client.disconnect();
+    for (const game of games.values()) {clearTimeout(game.handStartTimeout);game.clearActionTimer();for (const timer of game.sitOutKickTimers.values()) clearTimeout(timer);}
+    await new Promise(resolve=>io.close(resolve));
+    config.isRealMoney=original;
+  }
+});

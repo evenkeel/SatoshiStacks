@@ -89,6 +89,7 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
       realMoney: config.isRealMoney(tableId),
       rakeBps: config.tableRake(tableId).bps,
       rakeCap: config.tableRake(tableId).cap,
+      rakeMinPlayers: config.tableRake(tableId).minPlayers,
     });
 
     wireGame(tableId, game);
@@ -96,9 +97,22 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
     console.log(`[Server] Created game for table ${tableId}`);
   }
 
+  // Chips a player asked for while in a hand are added the moment it is over.
+  function settleTopUps(tableId, game) {
+    if (!game.realMoney || game.handInProgress || !game.players.some(p => p?.pendingTopUp)) return;
+    let results = [];
+    try { results = getPayments()?.settlePendingTopUps?.(tableId) || []; }
+    catch (error) { console.error(`[Server] Top-ups at ${tableId} could not be settled:`, error.message); }
+    for (const result of results) {
+      const socketId = authenticatedSocketId(io, userSockets, result.userId);
+      if (socketId) io.to(socketId).emit('account-topup-result', { tableId, ...result, userId: undefined });
+    }
+  }
+
   function wireGame(tableId, game) {
 
     game.onStateChange = () => {
+      settleTopUps(tableId, game);
       game.saveSnapshot();
       // Idle kicks and deferred departures also need to release the socket's
       // seat mapping so it continues receiving the public table state.
@@ -254,12 +268,12 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
     // headers never decide whether an authenticated player can take a seat.
     socket.data.watchOnly = socket.handshake.auth?.watchOnly === true;
     const playEvents = new Set(['join-table', 'join-waitlist', 'waitlist-accept',
-      'action', 'sit-back-in', 'sit-out', 'post-blind', 'rebuy', 'buyin-request']);
+      'action', 'sit-back-in', 'sit-out', 'post-blind', 'rebuy', 'buyin-request', 'topup-request']);
     // Reject malformed packets before destructuring event payloads or hashing
     // tokens. A public observer must not be able to crash the process with null.
     const objectEvents = new Set(['observe-table', 'observer-authenticate', 'join-waitlist',
       'leave-waitlist', 'waitlist-accept', 'chat-message', 'join-table', 'action',
-      'sit-back-in', 'sit-out', 'post-blind', 'rebuy', 'buyin-request', 'cashout-request', 'wallet-state-request', 'account-deposit-request', 'table-cashout-request',
+      'sit-back-in', 'sit-out', 'post-blind', 'rebuy', 'buyin-request', 'topup-request', 'cashout-request', 'wallet-state-request', 'account-deposit-request', 'table-cashout-request',
       'ecash-deposit-request', 'ecash-cashout-request', 'ecash-cashout-cancel', 'ecash-note-check']);
     // Every connection gets a small allowance of events that refills over time:
     // far more than play needs, far less than a flood. Chat has its own, tighter one.
@@ -845,6 +859,31 @@ function setup(io, games, userSockets, socketUsers, observerSockets, broadcastGa
         nostr.scheduleLiveActivityUpdate(tableId, games);
       } catch (e) {
         socket.emit('error', { message: e.message });
+      }
+    });
+
+    // ==================== REAL-MONEY: TOP-UP ====================
+    // A seated player adds chips from the account, up to the table maximum: at
+    // once between hands, or when the hand they are in is over.
+    socket.on('topup-request', ({ tableId, sessionToken, targetStack }) => {
+      try {
+        if (!config.isRealMoney(tableId)) throw new Error('Not a real-money table');
+        const payments = getPayments();
+        if (!payments?.topUpFromAccount) throw new Error('Real-money is not available right now');
+        const playerData = sessionToken ? db.getPlayerBySession(sessionToken) : null;
+        if (!playerData) { socket.emit('auth-error', { message: 'Sign in to add chips' }); return; }
+        const userId = playerData.pubkey_hex;
+        const seated = socketUsers.get(socket.id);
+        if (!seated || seated.userId !== userId || seated.tableId !== tableId) throw new Error('Take a seat before adding chips');
+        const clientIp = clientAddress(socket);
+        if (db.isIpBanned(clientIp) || db.isBanned(userId)) throw new Error('Not allowed');
+        if (db.isRateLimited(userId, clientIp, config.JOIN_RATE_LIMIT.windowSec, config.JOIN_RATE_LIMIT.maxActions, 'topup-request')) throw new Error('Too many actions. Please wait.');
+        db.logAction(userId, clientIp, 'topup-request');
+        const result = payments.topUpFromAccount({ userId, tableId, targetStack });
+        socket.emit('account-topup-result', { tableId, ...result });
+        if (result.status === 'added') broadcastGameState(tableId);
+      } catch (e) {
+        socket.emit('account-topup-result', { tableId, status: 'failed', error: e.message });
       }
     });
 

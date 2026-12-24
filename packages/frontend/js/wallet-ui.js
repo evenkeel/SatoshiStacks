@@ -93,7 +93,7 @@
         <button class="wallet-btn" data-action="confirm-ecash-cashout">Withdraw as ecash</button>`;
   }
   // The player's withdrawal notes: the uncollected ones can be opened again.
-  const noteLabels = { waiting: 'Waiting: the site is short of ecash right now', preparing: 'Being prepared', ready: 'Ready to collect', collected: 'Collected', failed: 'Returned to your balance', cancelling: 'Being cancelled', cancelled: 'Cancelled: returned to your balance' };
+  const noteLabels = { waiting: 'Waiting: the site is short of ecash right now', preparing: 'Being prepared', ready: 'Ready to collect', collected: 'Cashed', failed: 'Returned to your balance', cancelling: 'Being cancelled', cancelled: 'Cancelled: returned to your balance' };
   // A note that still holds the player's money (or soon will, or is on its way back).
   const noteOpen = n => ['ready', 'preparing', 'waiting', 'cancelling'].includes(n.status);
   const cancelBtn = n => `<button type="button" class="wallet-btn secondary wallet-btn-small" data-action="cancel-ecash-note" data-request="${esc(n.requestId)}" title="The note stops working and the amount returns to your balance">Cancel</button>`;

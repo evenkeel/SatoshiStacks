@@ -97,7 +97,7 @@ body.poker-app .wallet-invoice-input[type="number"] {
 }
 body.poker-app:not(.is-mobile) .table-pot-chips { width: 300px; height: 96px; }
 body.poker-app:not(.is-mobile) .table-pot-label {
-  top: calc(50% + var(--board-width) * .725 + 32px);
+  top: calc(50% + var(--board-width) * .725 + 8px);
 }
 /* Six positions follow the rounder rail; wagers remain inside each seat. */
 body.poker-app:not(.is-mobile) :is(.seat-1, .seat-6, .np-pos-1, .np-pos-6) { top: 7%; }
