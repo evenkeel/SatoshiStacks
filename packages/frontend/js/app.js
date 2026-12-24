@@ -1580,6 +1580,36 @@ function updateWaitingState() {
   if ($('waitingDetail').textContent !== detail) $('waitingDetail').textContent = detail;
 }
 
+// After a bust the next deal waits a short while for the rebuy. The player who
+// busted gets the buy-in in front of them at once; everyone else is told why
+// the table has stopped. Each pause is announced once.
+let rebuyPauseSeen = 0;
+function rebuyPauseNotice(state, userId, seen) {
+  const until = Number(state?.rebuyPauseUntil) || 0;
+  if (!until || until === seen) return null;
+  const busted = (state.players || []).filter(p => p && p.busted);
+  if (!busted.length) return null;
+  if (busted.some(p => p.userId === userId)) return { until, mine: true };
+  const names = busted.map(p => truncName(p.nostrName || p.username || 'A player', 16)).join(' and ');
+  return { until, mine: false, names };
+}
+function noticeRebuyPause() {
+  const notice = rebuyPauseNotice(gameState, myUserId, rebuyPauseSeen);
+  if (!notice) return;
+  rebuyPauseSeen = notice.until;
+  const seconds = Math.max(1, Math.round((notice.until - Date.now()) / 1000));
+  if (!notice.mine) { showToast(`${notice.names} ${notice.names.includes(' and ') ? 'are' : 'is'} out of chips. The next hand waits up to ${seconds} seconds for a rebuy.`, 'info'); return; }
+  showToast(`You are out of chips. The table is waiting ${seconds} seconds for you: buy back in now and you will not miss a hand.`, 'info');
+  // After a moment to see how the hand ended, and never over another dialog.
+  const hand = gameState.handCount;
+  setTimeout(() => {
+    const me = gameState?.players?.find(p => p && p.userId === myUserId);
+    if (!me?.busted || gameState.handCount !== hand || gameState.handInProgress) return;
+    if (document.querySelector('dialog[open], [aria-modal="true"]:not(.hidden)')) return;
+    showRebuyDialog();
+  }, 1500);
+}
+
 // ============================================================
 //  HAND RESULT BANNER — who won, how much, and with what
 // ============================================================
@@ -1625,6 +1655,7 @@ function render() {
   }
 
   updateWaitingState();
+  noticeRebuyPause();
   document.body.classList.toggle('hero-turn', !!(mySeat && gameState.yourTurn && gameState.handInProgress));
   if (gameState.handInProgress && tableResult.hand !== (gameState.handId || gameState.handCount)) clearTableResult();
 

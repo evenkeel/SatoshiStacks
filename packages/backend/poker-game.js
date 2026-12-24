@@ -16,6 +16,7 @@ const TIME_BANK_GROWTH_MS = 5000;  // +5s per growth interval
 const TIME_BANK_GROWTH_HANDS = 10; // Grow every 10 hands dealt
 const SIT_OUT_KICK_MS = 300000;    // 5 minutes (voluntary sit-out)
 const BUST_KICK_MS = 60000;       // 60 seconds (busted players must rebuy or get kicked)
+const REBUY_PAUSE_MS = 30000;     // after a bust, the next deal waits at most this long for the rebuy
 
 // Chip denominations — sorted high-to-low for greedy breakdown
 const CHIP_DEFS = [
@@ -1069,18 +1070,42 @@ class PokerGame {
       }
     });
 
+    // After a bust the next deal is held, REBUY_PAUSE_MS at most, so the player
+    // can buy back in without missing a hand: it goes ahead as soon as they
+    // have chips again, or have left.
+    this.rebuyPauseUntil = hadBust ? Date.now() + REBUY_PAUSE_MS : 0;
+
     // Broadcast busted state immediately so players see it
     if (hadBust && this.onStateChange) {
       this.onStateChange();
     }
 
     // Schedule next hand
-    const nextHandDelay = hadBust ? 5000 : 3000;
+    this.scheduleNextHand(hadBust ? 5000 : 3000);
+  }
+
+  /** Is the next deal being held for a busted player who may still buy back in? */
+  awaitingRebuy() {
+    return !this.handInProgress && Date.now() < (this.rebuyPauseUntil || 0) &&
+      this.players.some(p => p && p.busted && p.stack <= 0 && !p._pendingRemoval && !p.disconnected);
+  }
+
+  scheduleNextHand(delay) {
+    clearTimeout(this.handStartTimeout);
     this.handStartTimeout = setTimeout(() => {
       this.handStartTimeout = null;
       // Clean up players who left mid-hand — defer until just before next hand
-      // so seats stay visually stable between hands
+      // so seats stay visually stable between hands. (Not held back by a rebuy
+      // pause: their stacks go back to their accounts here.)
+      const leaving = this.players.some(p => p && p._pendingRemoval);
       this.cleanupPendingRemovals();
+      // Still holding for a rebuy: look again shortly.
+      if (this.awaitingRebuy()) {
+        if (leaving && this.onStateChange) this.onStateChange();
+        this.scheduleNextHand(Math.max(50, Math.min(1000, this.rebuyPauseUntil - Date.now())));
+        return;
+      }
+      this.rebuyPauseUntil = 0;
 
       const stillActive = this.players.filter(p => p !== null && p.stack > 0 && !p.sittingOut);
       if (stillActive.length >= 2) {
@@ -1088,7 +1113,7 @@ class PokerGame {
       }
       if (this.onStateChange) this.onStateChange();
       if (this.onTableMaybeEmpty) this.onTableMaybeEmpty();
-    }, nextHandDelay);
+    }, delay);
   }
 
   /**
@@ -1403,6 +1428,8 @@ class PokerGame {
       rakeBps: this.rakeBps,
       rakeCap: this.rakeCap,
       rakeMinPlayers: this.rakeMinPlayers,
+      // Set while the next deal waits for a busted player to buy back in (a time in ms).
+      rebuyPauseUntil: this.awaitingRebuy() ? this.rebuyPauseUntil : null,
       lastRaise: this.lastRaise,
       currentBetToCall: this.getMaxBet(),
       yourTurn: this.handInProgress && this.phase !== 'showdown' && this.players[this.currentPlayerIndex]?.userId === userId
